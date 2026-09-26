@@ -94,10 +94,6 @@ cmake --build build
 | MZ_SANITIZER        | Build with code sanitizer (Memory, Thread, Address, Undefined) |      OFF      |
 | MZ_LIB_SUFFIX       | Library name suffix for packaging                              |               |
 
-With `MZ_SYMLINK=OFF`, extracting a symbolic-link entry returns `MZ_SUPPORT_ERROR`
-before creating directories or overwriting its destination. Checks for existing
-filesystem symlinks remain enabled.
-
 ## Test
 
 Unit tests are written in C++ with [Google Test](https://github.com/google/googletest).
