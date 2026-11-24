@@ -392,6 +392,33 @@ target_cleanup:
     return err;
 }
 
+#if !defined(_WIN32)
+static int32_t mz_path_check_symlink_chain(const char *path, const char *base_path) {
+    char *resolved = realpath(path, NULL);
+    char *resolved_base = realpath(base_path, NULL);
+    size_t base_len = 0;
+    int32_t err = MZ_OK;
+
+    if (!resolved || !resolved_base) {
+        err = MZ_EXIST_ERROR;
+        goto chain_cleanup;
+    }
+
+    base_len = strlen(resolved_base);
+
+    /* Only the filesystem root already ends in a separator. */
+    if (strncmp(resolved, resolved_base, base_len) != 0)
+        err = MZ_EXIST_ERROR;
+    else if (base_len > 1 && resolved[base_len] != 0 && resolved[base_len] != '/')
+        err = MZ_EXIST_ERROR;
+
+chain_cleanup:
+    free(resolved);
+    free(resolved_base);
+    return err;
+}
+#endif
+
 int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path) {
     char *check_path = NULL;
     char *symlink_target = NULL;
@@ -444,6 +471,12 @@ int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path) {
             if (cmp_len == base_len || mz_os_is_dir_separator(base_path[cmp_len]))
                 continue;
         }
+
+#if !defined(_WIN32)
+        err = mz_path_check_symlink_chain(check_path, base_path);
+        if (err != MZ_OK)
+            break;
+#endif
 
         /* Allocate symlink target buffer on first use */
         if (!symlink_target) {
