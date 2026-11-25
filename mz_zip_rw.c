@@ -1490,6 +1490,12 @@ int32_t mz_zip_writer_entry_open(void *handle, mz_zip_file *file_info) {
                                       password);
     }
 
+#ifdef HAVE_CRYPT_BACKEND
+    /* Release the hash here for fuzzers or it leaks on every failed add. */
+    if (err != MZ_OK)
+        mz_crypt_sha_delete(&writer->hash);
+#endif
+
     return err;
 }
 
@@ -2114,6 +2120,12 @@ void mz_zip_writer_delete(void **handle) {
     writer = (mz_zip_writer *)*handle;
     if (writer) {
         mz_zip_writer_close(writer);
+#ifdef HAVE_CRYPT_BACKEND
+        /* Cover paths that skip mz_zip_writer_entry_close, e.g. a failed
+           mz_zip_writer_add after the entry was opened. */
+        if (writer->hash)
+            mz_crypt_sha_delete(&writer->hash);
+#endif
         free(writer);
     }
     *handle = NULL;
