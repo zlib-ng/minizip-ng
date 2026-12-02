@@ -183,7 +183,7 @@ pbkdf2_cleanup:
 
 #if defined(HAVE_WZAES)
 /* Counter blocks generated per cipher call, enough to keep the AES pipeline busy */
-#  define MZ_AES_CTR_BATCH (8)
+#  define MZ_AES_CTR_BATCH (256)
 
 /* Counter mode layered over the block cipher forward function */
 typedef struct mz_crypt_aes_ctr_s {
