@@ -201,7 +201,7 @@ int32_t mz_stream_mem_error(void *stream) {
     return MZ_OK;
 }
 
-void mz_stream_mem_set_buffer(void *stream, void *buf, int64_t size) {
+void mz_stream_mem_set_buffer(void *stream, void *MZ_SIZED_BY_OR_NULL(size) buf, int64_t size) {
     mz_stream_mem *mem = (mz_stream_mem *)stream;
     mem->buffer = (uint8_t *)buf;
     mem->size = size;
