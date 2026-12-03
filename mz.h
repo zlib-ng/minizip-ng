@@ -151,6 +151,20 @@
 /* MZ_UTILITY */
 #define MZ_UNUSED(SYMBOL) ((void)SYMBOL)
 
+/* Optional -fbounds-safety annotations, active only when the compiler supports them and
+   MZ_ENABLE_BOUNDS_SAFETY_ANNOTATIONS is defined. Otherwise the macro is empty. */
+#if defined(MZ_ENABLE_BOUNDS_SAFETY_ANNOTATIONS) && defined(__has_feature)
+#  if __has_feature(bounds_safety)
+#    include <ptrcheck.h>
+#    define MZ_COUNTED_BY_OR_NULL(count) __counted_by_or_null(count)
+#    define MZ_SIZED_BY_OR_NULL(size)    __sized_by_or_null(size)
+#  endif
+#endif
+#ifndef MZ_COUNTED_BY_OR_NULL
+#  define MZ_COUNTED_BY_OR_NULL(count)
+#  define MZ_SIZED_BY_OR_NULL(size)
+#endif
+
 #if defined(_WIN32) && defined(MZ_EXPORTS)
 #  define MZ_EXPORT __declspec(dllexport)
 #else

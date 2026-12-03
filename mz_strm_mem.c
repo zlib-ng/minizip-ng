@@ -40,7 +40,7 @@ static mz_stream_vtbl mz_stream_mem_vtbl = {mz_stream_mem_open,
 typedef struct mz_stream_mem_s {
     mz_stream stream;
     int32_t mode;
-    uint8_t *buffer;   /* Memory buffer pointer */
+    uint8_t *MZ_COUNTED_BY_OR_NULL(size) buffer; /* Memory buffer pointer */
     int64_t size;      /* Size of the memory buffer */
     int64_t limit;     /* Furthest we've written */
     int64_t position;  /* Current position in the memory */
@@ -97,54 +97,56 @@ int32_t mz_stream_mem_is_open(void *stream) {
     return MZ_OK;
 }
 
-int32_t mz_stream_mem_read(void *stream, void *buf, int32_t size) {
+int32_t mz_stream_mem_read(void *stream, void *MZ_SIZED_BY_OR_NULL(size) buf, int32_t size) {
     mz_stream_mem *mem = (mz_stream_mem *)stream;
+    int32_t len = size;
 
-    if (size > mem->size - mem->position)
-        size = (int32_t)(mem->size - mem->position);
-    if (mem->position + size > mem->limit)
-        size = (int32_t)(mem->limit - mem->position);
+    if (len > mem->size - mem->position)
+        len = (int32_t)(mem->size - mem->position);
+    if (mem->position + len > mem->limit)
+        len = (int32_t)(mem->limit - mem->position);
 
-    if (size <= 0)
+    if (len <= 0)
         return 0;
 
-    memcpy(buf, mem->buffer + mem->position, (size_t)size);
-    mem->position += size;
+    memcpy(buf, mem->buffer + mem->position, (size_t)len);
+    mem->position += len;
 
-    return size;
+    return len;
 }
 
-int32_t mz_stream_mem_write(void *stream, const void *buf, int32_t size) {
+int32_t mz_stream_mem_write(void *stream, const void *MZ_SIZED_BY_OR_NULL(size) buf, int32_t size) {
     mz_stream_mem *mem = (mz_stream_mem *)stream;
+    int32_t len = size;
     int64_t new_size = 0;
     int32_t err = MZ_OK;
 
-    if (!size)
-        return size;
+    if (!len)
+        return len;
 
-    if (size > mem->size - mem->position) {
+    if (len > mem->size - mem->position) {
         if (mem->mode & MZ_OPEN_MODE_CREATE) {
             new_size = mem->size;
-            if (size < mem->grow_size)
+            if (len < mem->grow_size)
                 new_size += mem->grow_size;
             else
-                new_size += size;
+                new_size += len;
 
             err = mz_stream_mem_set_size(stream, new_size);
             if (err != MZ_OK)
                 return err;
         } else {
-            size = (int32_t)(mem->size - mem->position);
+            len = (int32_t)(mem->size - mem->position);
         }
     }
 
-    memcpy(mem->buffer + mem->position, buf, (size_t)size);
+    memcpy(mem->buffer + mem->position, buf, (size_t)len);
 
-    mem->position += size;
+    mem->position += len;
     if (mem->position > mem->limit)
         mem->limit = mem->position;
 
-    return size;
+    return len;
 }
 
 int64_t mz_stream_mem_tell(void *stream) {
@@ -201,7 +203,7 @@ int32_t mz_stream_mem_error(void *stream) {
     return MZ_OK;
 }
 
-void mz_stream_mem_set_buffer(void *stream, void *buf, int64_t size) {
+void mz_stream_mem_set_buffer(void *stream, void *MZ_SIZED_BY_OR_NULL(size) buf, int64_t size) {
     mz_stream_mem *mem = (mz_stream_mem *)stream;
     mem->buffer = (uint8_t *)buf;
     mem->size = size;
