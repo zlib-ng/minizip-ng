@@ -309,3 +309,30 @@ TEST(zip_reader_attribs, strips_setuid_bits) {
     rmdir(destination);
 }
 #endif
+
+TEST(zip_extrafield, respects_max_seek_and_zero_length_fields) {
+    /* Two 4-byte zero-length extra fields followed by target type 0x9999 at offset 8. */
+    uint8_t ef_buf[12] = {
+        0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x99, 0x99, 0x00, 0x00,
+    };
+    void *mem = mz_stream_mem_create();
+    uint16_t found_len = 0xffff;
+
+    ASSERT_NE(mem, nullptr);
+    mz_stream_mem_set_buffer(mem, ef_buf, (int64_t)sizeof(ef_buf));
+
+    /* INT32_MAX must not overflow when skipping zero-length fields. */
+    EXPECT_EQ(mz_zip_extrafield_find(mem, 0x9999, INT32_MAX, &found_len), MZ_OK);
+    EXPECT_EQ(found_len, 0u);
+
+    /* A field starting at offset 8 lies outside max_seek = 8. */
+    ASSERT_EQ(mz_stream_mem_seek(mem, 0, MZ_SEEK_SET), MZ_OK);
+    EXPECT_EQ(mz_zip_extrafield_find(mem, 0x9999, 8, &found_len), MZ_EXIST_ERROR);
+
+    /* A field starting at offset 4 lies within max_seek = 8. */
+    ASSERT_EQ(mz_stream_mem_seek(mem, 0, MZ_SEEK_SET), MZ_OK);
+    EXPECT_EQ(mz_zip_extrafield_find(mem, 0x0002, 8, &found_len), MZ_OK);
+    EXPECT_EQ(found_len, 0u);
+
+    mz_stream_mem_delete(&mem);
+}
