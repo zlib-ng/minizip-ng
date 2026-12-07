@@ -188,3 +188,18 @@ TEST(symlink_target_base, rejects_overlong_escaping_target) {
     int32_t err = mz_path_is_symlink_target_safe("base/link", target.c_str(), "base");
     EXPECT_NE(err, MZ_OK);
 }
+
+TEST(path_append_slash, handles_empty_path) {
+    char *empty = (char *)calloc(1, 16);
+    ASSERT_NE(empty, nullptr);
+
+    EXPECT_EQ(mz_path_append_slash(empty, 16, '/'), MZ_OK);
+    EXPECT_STREQ(empty, "");
+    free(empty);
+
+    char non_empty[16] = "dir";
+    EXPECT_EQ(mz_path_append_slash(non_empty, (int32_t)sizeof(non_empty), '/'), MZ_OK);
+    EXPECT_STREQ(non_empty, "dir/");
+    EXPECT_EQ(mz_path_append_slash(non_empty, (int32_t)sizeof(non_empty), '/'), MZ_OK);
+    EXPECT_STREQ(non_empty, "dir/");
+}
