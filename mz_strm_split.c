@@ -187,6 +187,7 @@ int32_t mz_stream_split_open(void *stream, const char *path, int32_t mode) {
 
     if (!split->path_disk) {
         free(split->path_cd);
+        split->path_cd = NULL;
         return MZ_MEM_ERROR;
     }
 
