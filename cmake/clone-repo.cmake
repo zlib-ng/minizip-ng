@@ -20,6 +20,11 @@ macro(clone_repo name url tag)
     else()
         include(FetchContent)
 
+        # minizip installs fetched libraries in its own export set. Skip their install rules, which
+        # would add the same targets to a second export set and fail generation.
+        set(_clone_repo_skip_install_rules "${CMAKE_SKIP_INSTALL_RULES}")
+        set(CMAKE_SKIP_INSTALL_RULES ON)
+
         # EXCLUDE_FROM_ALL support was added to FetchContent in CMake 3.28.
         # For older versions, use FetchContent_Populate and add_subdirectory
         # with EXCLUDE_FROM_ALL manually.
@@ -67,5 +72,7 @@ macro(clone_repo name url tag)
                 add_subdirectory(${_clone_repo_cmake_dir} ${${name_upper}_BINARY_DIR} EXCLUDE_FROM_ALL)
             endif()
         endif()
+
+        set(CMAKE_SKIP_INSTALL_RULES "${_clone_repo_skip_install_rules}")
     endif()
 endmacro()
