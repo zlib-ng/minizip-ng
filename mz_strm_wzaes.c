@@ -211,6 +211,8 @@ int32_t mz_stream_wzaes_close(void *stream) {
     uint8_t expected_hash[MZ_AES_AUTHCODE_SIZE];
     uint8_t computed_hash[MZ_HASH_SHA1_SIZE];
 
+    wzaes->initialized = 0;
+
     mz_crypt_hmac_end(wzaes->hmac, computed_hash, sizeof(computed_hash));
 
     if (wzaes->mode & MZ_OPEN_MODE_WRITE) {
@@ -229,7 +231,6 @@ int32_t mz_stream_wzaes_close(void *stream) {
             return MZ_CRC_ERROR;
     }
 
-    wzaes->initialized = 0;
     return MZ_OK;
 }
 
