@@ -164,7 +164,7 @@ int32_t mz_stream_mem_seek(void *stream, int64_t offset, int32_t origin) {
         new_pos = mem->position + offset;
         break;
     case MZ_SEEK_END:
-        if (offset > INT64_MAX - mem->limit)
+        if ((mem->limit < 0) || (offset > INT64_MAX - mem->limit))
             return MZ_SEEK_ERROR;
         new_pos = mem->limit + offset;
         break;
