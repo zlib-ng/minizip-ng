@@ -2140,6 +2140,8 @@ int32_t mz_zip_entry_write(void *handle, const void *buf, int32_t len) {
 int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compressed_size, int64_t *uncompressed_size) {
     mz_zip *zip = (mz_zip *)handle;
     int64_t total_in = 0;
+    int64_t total_out = 0;
+    int64_t local_header_size = 0;
     int32_t err = MZ_OK;
     uint8_t zip64 = 0;
 
@@ -2158,6 +2160,7 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
         *uncompressed_size = zip->file_info.uncompressed_size;
 
     mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_IN, &total_in);
+    mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_OUT, &total_out);
 
     if ((zip->file_info.flag & MZ_ZIP_FLAG_DATA_DESCRIPTOR) &&
         ((zip->file_info.flag & MZ_ZIP_FLAG_MASK_LOCAL_INFO) == 0) && (crc32 || compressed_size || uncompressed_size)) {
@@ -2169,13 +2172,14 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
 
         err = mz_zip_entry_seek_local_header(zip);
 
+        local_header_size = MZ_ZIP_SIZE_LD_ITEM + (int64_t)zip->local_file_info.filename_size +
+            (int64_t)zip->local_file_info.extrafield_size;
+        if ((err == MZ_OK) && (zip->file_info.compressed_size > (INT64_MAX - local_header_size)))
+            err = MZ_FORMAT_ERROR;
+
         /* Seek to end of compressed stream since we might have over-read during decompression */
-        if (err == MZ_OK) {
-            err = mz_stream_seek(zip->stream,
-                                 MZ_ZIP_SIZE_LD_ITEM + (int64_t)zip->local_file_info.filename_size +
-                                     (int64_t)zip->local_file_info.extrafield_size + total_in,
-                                 MZ_SEEK_CUR);
-        }
+        if (err == MZ_OK)
+            err = mz_stream_seek(zip->stream, local_header_size + zip->file_info.compressed_size, MZ_SEEK_CUR);
 
         /* Read data descriptor */
         if (err == MZ_OK)
@@ -2183,7 +2187,8 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
     }
 
     /* If entire entry was not read verification will fail */
-    if ((err == MZ_OK) && (total_in == zip->file_info.compressed_size) && (!zip->entry_raw)) {
+    if ((err == MZ_OK) && (!zip->entry_raw) &&
+        ((total_in == zip->file_info.compressed_size) || (total_out == zip->file_info.uncompressed_size))) {
 #ifdef HAVE_WZAES
         /* AES zip version AE-1 will expect a valid crc as well */
         if (zip->file_info.aes_version <= 0x0001)
