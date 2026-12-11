@@ -41,7 +41,6 @@ These rules apply to comments, documentation, commit messages, and pull request 
 * Start the title with a lowercase component prefix.
 * Scope the body to the commit itself, without referencing other commits or narrating the debugging session.
 * Don't put tables or trees in the body.
-* End the message with an `Assisted-By:` trailer naming the agent.
 
 ## Pull Requests
 
