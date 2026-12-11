@@ -2117,6 +2117,9 @@ int32_t mz_zip_entry_read(void *handle, void *buf, int32_t len) {
     read = mz_stream_read(zip->compress_stream, buf, len);
     if (read > 0)
         zip->entry_crc32 = mz_crypt_crc32_update(zip->entry_crc32, buf, read);
+    else if ((read == 0) && (zip->file_info.flag & MZ_ZIP_FLAG_ENCRYPTED) &&
+             (mz_stream_is_open(zip->crypt_stream) == MZ_OK))
+        read = mz_stream_close(zip->crypt_stream);
 
     mz_zip_print("Zip - Entry - Read - %" PRId32 " (max %" PRId32 ")\n", read, len);
 
@@ -2162,7 +2165,12 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
     mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_IN, &total_in);
     mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_OUT, &total_out);
 
-    if ((zip->file_info.flag & MZ_ZIP_FLAG_DATA_DESCRIPTOR) &&
+    /* Closing the WinZip AES stream compares the authentication code */
+    if ((zip->file_info.flag & MZ_ZIP_FLAG_ENCRYPTED) && (total_out == zip->file_info.uncompressed_size) &&
+        (mz_stream_is_open(zip->crypt_stream) == MZ_OK))
+        err = mz_stream_close(zip->crypt_stream);
+
+    if ((err == MZ_OK) && (zip->file_info.flag & MZ_ZIP_FLAG_DATA_DESCRIPTOR) &&
         ((zip->file_info.flag & MZ_ZIP_FLAG_MASK_LOCAL_INFO) == 0) && (crc32 || compressed_size || uncompressed_size)) {
         /* Check to see if data descriptor is zip64 bit format or not */
         if (mz_zip_extrafield_contains(zip->local_file_info.extrafield, zip->local_file_info.extrafield_size,
