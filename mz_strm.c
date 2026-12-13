@@ -100,6 +100,8 @@ int32_t mz_stream_read_uint64(void *stream, uint64_t *value) {
 
 int32_t mz_stream_write(void *stream, const void *buf, int32_t size) {
     mz_stream *strm = (mz_stream *)stream;
+    if (size < 0)
+        return MZ_PARAM_ERROR;
     if (size == 0)
         return size;
     if (!strm || !strm->vtbl || !strm->vtbl->write)

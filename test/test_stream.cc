@@ -297,3 +297,11 @@ TEST_F(stream_mem, reject_invalid_capacity) {
     mz_stream_mem_set_grow_size(mem_stream, 16);
     EXPECT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
 }
+
+TEST_F(stream_mem, reject_negative_write_size) {
+    uint8_t input[4] = {0};
+
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
+    EXPECT_EQ(mz_stream_write(mem_stream, input, -1), MZ_PARAM_ERROR);
+    EXPECT_EQ(mz_stream_write(mem_stream, input, sizeof(input)), sizeof(input));
+}
