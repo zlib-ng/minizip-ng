@@ -100,6 +100,10 @@ int32_t mz_stream_os_open(void *stream, const char *path, int32_t mode) {
     if (!path_wide)
         return MZ_PARAM_ERROR;
 
+    if (win32->handle && win32->handle != INVALID_HANDLE_VALUE)
+        CloseHandle(win32->handle);
+    win32->handle = NULL;
+
 #if _WIN32_WINNT >= _WIN32_WINNT_WIN8
     win32->handle = CreateFile2(path_wide, desired_access, share_mode, creation_disposition, NULL);
 #else
@@ -246,7 +250,7 @@ int32_t mz_stream_os_seek(void *stream, int64_t offset, int32_t origin) {
 int32_t mz_stream_os_close(void *stream) {
     mz_stream_win32 *win32 = (mz_stream_win32 *)stream;
 
-    if (win32->handle)
+    if (win32->handle && win32->handle != INVALID_HANDLE_VALUE)
         CloseHandle(win32->handle);
     mz_stream_os_print("Win32 - Close\n");
     win32->handle = NULL;

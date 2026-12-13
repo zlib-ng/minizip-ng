@@ -92,6 +92,11 @@ int32_t mz_stream_os_open(void *stream, const char *path, int32_t mode) {
     if (mode & MZ_OPEN_MODE_NOFOLLOW)
         mode_open |= O_NOFOLLOW;
 
+    if (posix->handle) {
+        fclose(posix->handle);
+        posix->handle = NULL;
+    }
+
     fd = open(path, mode_open, S_IRUSR | S_IWUSR | S_IRGRP);
     if (fd != -1) {
         posix->handle = fdopen(fd, mode_fopen);
