@@ -644,9 +644,12 @@ int32_t mz_os_read_symlink(const char *path, char *target_path, int32_t max_targ
     wchar_t *path_wide = NULL;
     wchar_t *target_path_wide = NULL;
     uint8_t buffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+    const wchar_t *path_buffer = NULL;
+    uint16_t name_offset = 0;
+    uint16_t name_length = 0;
     int32_t target_path_len = 0;
     int32_t target_path_idx = 0;
-    int32_t err = MZ_OK;
+    int32_t err = MZ_EXIST_ERROR;
     char *target_path_utf8 = NULL;
 
     if (!path)
@@ -678,15 +681,27 @@ int32_t mz_os_read_symlink(const char *path, char *target_path, int32_t max_targ
     if (DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, NULL, 0, buffer, sizeof(buffer), &length, NULL) == TRUE) {
         reparse_data = (REPARSE_DATA_BUFFER *)buffer;
         if ((IsReparseTagMicrosoft(reparse_data->ReparseTag)) && (reparse_data->ReparseTag == IO_REPARSE_TAG_SYMLINK)) {
+            path_buffer = reparse_data->SymbolicLinkReparseBuffer.PathBuffer;
+            name_offset = reparse_data->SymbolicLinkReparseBuffer.PrintNameOffset;
+            name_length = reparse_data->SymbolicLinkReparseBuffer.PrintNameLength;
+        } else if ((IsReparseTagMicrosoft(reparse_data->ReparseTag)) &&
+                   (reparse_data->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)) {
+            /* A junction redirects a directory the same way a symbolic link does */
+            path_buffer = reparse_data->MountPointReparseBuffer.PathBuffer;
+            name_offset = reparse_data->MountPointReparseBuffer.PrintNameOffset;
+            name_length = reparse_data->MountPointReparseBuffer.PrintNameLength;
+        }
+
+        /* The control code succeeds for every reparse point, so a tag without a target fails here */
+        if (path_buffer && name_length > 0) {
             target_path_len = max_target_path * sizeof(wchar_t);
-            if (target_path_len > reparse_data->SymbolicLinkReparseBuffer.PrintNameLength)
-                target_path_len = reparse_data->SymbolicLinkReparseBuffer.PrintNameLength;
+            if (target_path_len > name_length)
+                target_path_len = name_length;
 
             target_path_wide = (wchar_t *)malloc(target_path_len + sizeof(wchar_t));
             if (target_path_wide) {
-                target_path_idx = reparse_data->SymbolicLinkReparseBuffer.PrintNameOffset / sizeof(wchar_t);
-                memcpy(target_path_wide, &reparse_data->SymbolicLinkReparseBuffer.PathBuffer[target_path_idx],
-                       target_path_len);
+                target_path_idx = name_offset / sizeof(wchar_t);
+                memcpy(target_path_wide, &path_buffer[target_path_idx], target_path_len);
 
                 target_path_wide[target_path_len / sizeof(wchar_t)] = 0;
                 target_path_utf8 = mz_os_utf8_string_create_from_unicode(target_path_wide, MZ_ENCODING_UTF8);
@@ -698,6 +713,7 @@ int32_t mz_os_read_symlink(const char *path, char *target_path, int32_t max_targ
                     if (mz_os_is_dir(target_path_utf8) == MZ_OK)
                         mz_path_append_slash(target_path, max_target_path, MZ_PATH_SLASH_PLATFORM);
                     mz_os_utf8_string_delete(&target_path_utf8);
+                    err = MZ_OK;
                 } else {
                     err = MZ_MEM_ERROR;
                 }
