@@ -136,17 +136,14 @@ int32_t mz_stream_buffered_read(void *stream, void *buf, int32_t size) {
 
     while (bytes_left_to_read > 0) {
         if ((buffered->readbuf_len == 0) || (buffered->readbuf_pos == buffered->readbuf_len)) {
-            if (buffered->readbuf_len == sizeof(buffered->readbuf)) {
-                buffered->readbuf_pos = 0;
-                buffered->readbuf_len = 0;
-            }
-
-            bytes_to_read = (int32_t)sizeof(buffered->readbuf) - (buffered->readbuf_len - buffered->readbuf_pos);
+            buffered->readbuf_pos = 0;
+            buffered->readbuf_len = 0;
+                
+            bytes_to_read = (int32_t)sizeof(buffered->readbuf);
             bytes_read =
-                mz_stream_read(buffered->stream.base, buffered->readbuf + buffered->readbuf_pos, bytes_to_read);
+                mz_stream_read(buffered->stream.base, buffered->readbuf, bytes_to_read);
             if (bytes_read < 0)
                 return bytes_read;
-
             buffered->readbuf_misses += 1;
             buffered->readbuf_len += bytes_read;
             buffered->position += bytes_read;
