@@ -12,12 +12,14 @@
 #include "mz_os.h"
 #include "mz_strm.h"
 #include "mz_strm_mem.h"
+#include "mz_strm_os.h"
 #include "mz_zip.h"
 #include "mz_zip_rw.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -396,4 +398,263 @@ TEST(zip_extrafield, respects_max_seek_and_zero_length_fields) {
     EXPECT_EQ(found_len, 0u);
 
     mz_stream_mem_delete(&mem);
+}
+
+/* ZIP record signatures (internal to mz_zip.c, restated here for the test) */
+#define TEST_MAGIC_CENTRALHEADER 0x02014b50
+#define TEST_MAGIC_ENDHEADER 0x06054b50
+#define TEST_MAGIC_ENDHEADER64 0x06064b50
+#define TEST_MAGIC_ENDLOCHEADER64 0x07064b50
+
+namespace {
+
+/* Counting callbacks for mz_stream_copy_stream: source serves zeros virtually,
+   sink only counts. No large allocation. */
+struct copy_counter {
+    int64_t total = 0;
+};
+
+int32_t counting_read(void *stream, void *buf, int32_t size) {
+    copy_counter *counter = (copy_counter *)stream;
+    memset(buf, 0, (size_t)size);
+    counter->total += size;
+    return size;
+}
+
+int32_t counting_write(void *stream, const void *buf, int32_t size) {
+    copy_counter *counter = (copy_counter *)stream;
+    (void)buf;
+    counter->total += size;
+    return size;
+}
+
+/* Wrapper stream delegating to a base stream. Reads that start inside the
+   central-directory region fail once more than `fail_after` bytes have been
+   served from that region. EOCD reads (offsets >= cd_region_end) always pass. */
+struct cd_fail_stream {
+    mz_stream stream;
+    void *base = nullptr;
+    int64_t cd_region_end = 0;
+    int64_t fail_after = INT64_MAX;
+    int64_t cd_bytes_served = 0;
+};
+
+int32_t cd_fail_open(void *stream, const char *path, int32_t mode) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_open(fail->base, path, mode);
+}
+
+int32_t cd_fail_is_open(void *stream) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_is_open(fail->base);
+}
+
+int32_t cd_fail_read(void *stream, void *buf, int32_t size) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    int64_t pos = mz_stream_tell(fail->base);
+    int32_t read = 0;
+
+    if (pos >= 0 && pos < fail->cd_region_end && fail->cd_bytes_served > fail->fail_after)
+        return MZ_STREAM_ERROR;
+
+    read = mz_stream_read(fail->base, buf, size);
+    if (read > 0 && pos >= 0 && pos < fail->cd_region_end)
+        fail->cd_bytes_served += read;
+    return read;
+}
+
+int32_t cd_fail_write(void *stream, const void *buf, int32_t size) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_write(fail->base, buf, size);
+}
+
+int64_t cd_fail_tell(void *stream) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_tell(fail->base);
+}
+
+int32_t cd_fail_seek(void *stream, int64_t offset, int32_t origin) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_seek(fail->base, offset, origin);
+}
+
+int32_t cd_fail_close(void *stream) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_close(fail->base);
+}
+
+int32_t cd_fail_error(void *stream) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_error(fail->base);
+}
+
+int32_t cd_fail_get_prop_int64(void *stream, int32_t prop, int64_t *value) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_get_prop_int64(fail->base, prop, value);
+}
+
+int32_t cd_fail_set_prop_int64(void *stream, int32_t prop, int64_t value) {
+    cd_fail_stream *fail = (cd_fail_stream *)stream;
+    return mz_stream_set_prop_int64(fail->base, prop, value);
+}
+
+mz_stream_vtbl cd_fail_vtbl = {cd_fail_open,  cd_fail_is_open, cd_fail_read,  cd_fail_write,
+                               cd_fail_tell,  cd_fail_seek,    cd_fail_close, cd_fail_error,
+                               nullptr,       nullptr,         cd_fail_get_prop_int64,
+                               cd_fail_set_prop_int64};
+
+/* Write a sparse ZIP64 archive whose central directory is `cd_size` bytes of
+   zeros (central-header magic at offset 0) with zero entries. */
+int32_t write_sparse_zip64(const char *path, int64_t cd_size) {
+    void *stream = mz_stream_os_create();
+    int32_t err = MZ_OK;
+
+    if (!stream)
+        return MZ_MEM_ERROR;
+
+    err = mz_stream_open(stream, path, MZ_OPEN_MODE_CREATE | MZ_OPEN_MODE_WRITE);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, TEST_MAGIC_CENTRALHEADER);
+    /* Extend sparsely to cd_size */
+    if (err == MZ_OK)
+        err = mz_stream_seek(stream, cd_size - 1, MZ_SEEK_SET);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint8(stream, 0);
+
+    /* ZIP64 end of central directory record (56 bytes) */
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, TEST_MAGIC_ENDHEADER64);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint64(stream, 44);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, 45);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, 45);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint64(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint64(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_int64(stream, cd_size);
+    if (err == MZ_OK)
+        err = mz_stream_write_int64(stream, 0);
+
+    /* ZIP64 end of central directory locator (20 bytes) */
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, TEST_MAGIC_ENDLOCHEADER64);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_int64(stream, cd_size);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, 1);
+
+    /* End of central directory record with ZIP64 sentinel fields (22 bytes) */
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, TEST_MAGIC_ENDHEADER);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, 0);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, UINT16_MAX);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, UINT16_MAX);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, UINT32_MAX);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint32(stream, UINT32_MAX);
+    if (err == MZ_OK)
+        err = mz_stream_write_uint16(stream, 0);
+
+    mz_stream_close(stream);
+    mz_stream_os_delete(&stream);
+    return err;
+}
+
+} // namespace
+
+TEST(zip_stream_copy, copies_beyond_int32_max) {
+    copy_counter source;
+    copy_counter sink;
+    const int64_t len = (int64_t)INT32_MAX + 16;
+
+    EXPECT_EQ(mz_stream_copy_stream(&sink, counting_write, &source, counting_read, len), MZ_OK);
+    EXPECT_EQ(source.total, len);
+    EXPECT_EQ(sink.total, len);
+}
+
+TEST(zip_append_cd_size, truncated_copy_is_not_silent) {
+    /* cd_size = 2^32 + 16 truncates to 16 through (int32_t): before the fix the
+       APPEND copy moved 16 bytes, returned MZ_OK, and the archive opened with a
+       16-byte central directory in memory. After the fix the copy attempts the
+       full int64 length and surfaces the injected read error. */
+    const char *path = "cd_size_truncation_test.zip";
+    const int64_t cd_size = (int64_t)UINT32_MAX + 17;
+    cd_fail_stream fail;
+    void *zip = nullptr;
+    int32_t err = MZ_OK;
+
+    ASSERT_EQ(write_sparse_zip64(path, cd_size), MZ_OK);
+
+    memset(&fail, 0, sizeof(fail));
+    fail.stream.vtbl = &cd_fail_vtbl;
+    fail.base = mz_stream_os_create();
+    fail.cd_region_end = cd_size;
+    fail.fail_after = 1024 * 1024;
+    ASSERT_NE(fail.base, nullptr);
+
+    zip = mz_zip_create();
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(mz_stream_open(&fail, path, MZ_OPEN_MODE_READWRITE | MZ_OPEN_MODE_APPEND), MZ_OK);
+
+    err = mz_zip_open(zip, &fail, MZ_OPEN_MODE_READWRITE | MZ_OPEN_MODE_APPEND);
+    EXPECT_NE(err, MZ_OK);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_stream_close(&fail);
+    mz_stream_os_delete(&fail.base);
+    mz_os_unlink(path);
+}
+
+TEST(zip_append_cd_size, moderate_cd_copies_fully) {
+    const char *path = "cd_size_moderate_test.zip";
+    const int64_t cd_size = 1024 * 1024;
+    cd_fail_stream fail;
+    void *zip = nullptr;
+    void *cd_mem_stream = nullptr;
+    uint32_t signature = 0;
+
+    ASSERT_EQ(write_sparse_zip64(path, cd_size), MZ_OK);
+
+    memset(&fail, 0, sizeof(fail));
+    fail.stream.vtbl = &cd_fail_vtbl;
+    fail.base = mz_stream_os_create();
+    fail.cd_region_end = cd_size;
+    fail.fail_after = INT64_MAX;
+    ASSERT_NE(fail.base, nullptr);
+
+    zip = mz_zip_create();
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(mz_stream_open(&fail, path, MZ_OPEN_MODE_READWRITE | MZ_OPEN_MODE_APPEND), MZ_OK);
+    ASSERT_EQ(mz_zip_open(zip, &fail, MZ_OPEN_MODE_READWRITE | MZ_OPEN_MODE_APPEND), MZ_OK);
+
+    ASSERT_EQ(mz_zip_get_cd_mem_stream(zip, &cd_mem_stream), MZ_OK);
+    ASSERT_NE(cd_mem_stream, nullptr);
+    ASSERT_EQ(mz_stream_seek(cd_mem_stream, 0, MZ_SEEK_END), MZ_OK);
+    EXPECT_EQ(mz_stream_tell(cd_mem_stream), cd_size);
+    ASSERT_EQ(mz_stream_seek(cd_mem_stream, 0, MZ_SEEK_SET), MZ_OK);
+    ASSERT_EQ(mz_stream_read_uint32(cd_mem_stream, &signature), MZ_OK);
+    EXPECT_EQ(signature, (uint32_t)TEST_MAGIC_CENTRALHEADER);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_stream_close(&fail);
+    mz_stream_os_delete(&fail.base);
+    mz_os_unlink(path);
 }

@@ -177,12 +177,15 @@ int32_t mz_stream_pkcrypt_is_open(void *stream) {
 int32_t mz_stream_pkcrypt_read(void *stream, void *buf, int32_t size) {
     mz_stream_pkcrypt *pkcrypt = (mz_stream_pkcrypt *)stream;
     uint8_t *buf_ptr = (uint8_t *)buf;
+    int64_t remaining = 0;
     int32_t bytes_to_read = size;
     int32_t read = 0;
     int32_t i = 0;
 
-    if ((int64_t)bytes_to_read > (pkcrypt->max_total_in - pkcrypt->total_in))
-        bytes_to_read = (int32_t)(pkcrypt->max_total_in - pkcrypt->total_in);
+    if ((int64_t)bytes_to_read > (pkcrypt->max_total_in - pkcrypt->total_in)) {
+        remaining = pkcrypt->max_total_in - pkcrypt->total_in;
+        bytes_to_read = (remaining > 0) ? (int32_t)remaining : 0;
+    }
 
     read = mz_stream_read(pkcrypt->stream.base, buf, bytes_to_read);
 

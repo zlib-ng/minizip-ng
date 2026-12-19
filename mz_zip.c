@@ -1141,10 +1141,10 @@ static int32_t mz_zip_write_cd(void *handle) {
 
     zip->cd_offset = mz_stream_tell(zip->stream);
     mz_stream_seek(zip->cd_mem_stream, 0, MZ_SEEK_END);
-    zip->cd_size = (uint32_t)mz_stream_tell(zip->cd_mem_stream);
+    zip->cd_size = mz_stream_tell(zip->cd_mem_stream);
     mz_stream_seek(zip->cd_mem_stream, 0, MZ_SEEK_SET);
 
-    err = mz_stream_copy(zip->stream, zip->cd_mem_stream, (int32_t)zip->cd_size);
+    err = mz_stream_copy(zip->stream, zip->cd_mem_stream, zip->cd_size);
 
     mz_zip_print("Zip - Write cd (disk %" PRId32 " entries %" PRId64 " offset %" PRId64 " size %" PRId64 ")\n",
                  zip->disk_number_with_cd, zip->number_entry, zip->cd_offset, zip->cd_size);
@@ -1480,7 +1480,7 @@ int32_t mz_zip_open(void *handle, void *stream, int32_t mode) {
                 /* Store central directory in memory */
                 err = mz_stream_seek(zip->stream, zip->cd_offset, MZ_SEEK_SET);
                 if (err == MZ_OK)
-                    err = mz_stream_copy(zip->cd_mem_stream, zip->stream, (int32_t)zip->cd_size);
+                    err = mz_stream_copy(zip->cd_mem_stream, zip->stream, zip->cd_size);
                 if (err == MZ_OK)
                     err = mz_stream_seek(zip->stream, zip->cd_offset, MZ_SEEK_SET);
             } else {
