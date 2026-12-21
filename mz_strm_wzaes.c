@@ -88,6 +88,8 @@ int32_t mz_stream_wzaes_open(void *stream, const char *path, int32_t mode) {
     } else if (mode & MZ_OPEN_MODE_READ) {
         if (mz_stream_read(wzaes->stream.base, salt_value, salt_length) != salt_length)
             return MZ_READ_ERROR;
+    } else {
+        return MZ_PARAM_ERROR;
     }
 
     /* Derive the encryption and authentication keys and the password verifier */
