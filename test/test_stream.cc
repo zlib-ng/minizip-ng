@@ -10,6 +10,7 @@
 
 #include "mz.h"
 #include "mz_strm.h"
+#include "mz_strm_buf.h"
 #include "mz_strm_mem.h"
 
 #include <cstring>
@@ -304,4 +305,32 @@ TEST_F(stream_mem, reject_negative_write_size) {
     ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
     EXPECT_EQ(mz_stream_write(mem_stream, input, -1), MZ_PARAM_ERROR);
     EXPECT_EQ(mz_stream_write(mem_stream, input, sizeof(input)), sizeof(input));
+}
+
+TEST(stream_buffered, refill_after_short_read) {
+    static uint8_t input[200000];
+    static uint8_t output[70000];
+    void *mem_stream = NULL;
+    void *buffered_stream = NULL;
+
+    memset(input, 0x43, sizeof(input));
+
+    mem_stream = mz_stream_mem_create();
+    ASSERT_NE(mem_stream, nullptr);
+    mz_stream_mem_set_buffer(mem_stream, input, 100);
+
+    buffered_stream = mz_stream_buffered_create();
+    ASSERT_NE(buffered_stream, nullptr);
+    mz_stream_set_base(buffered_stream, mem_stream);
+    ASSERT_EQ(mz_stream_open(buffered_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+
+    EXPECT_EQ(mz_stream_read(buffered_stream, output, 100), 100);
+
+    mz_stream_mem_set_buffer(mem_stream, input, sizeof(input));
+    EXPECT_EQ(mz_stream_read(buffered_stream, output, (int32_t)sizeof(output)), (int32_t)sizeof(output));
+    EXPECT_EQ(memcmp(output, input + 100, sizeof(output)), 0);
+
+    mz_stream_close(buffered_stream);
+    mz_stream_buffered_delete(&buffered_stream);
+    mz_stream_mem_delete(&mem_stream);
 }
