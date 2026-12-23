@@ -51,3 +51,5 @@ These rules apply to comments, documentation, commit messages, and pull request 
 * Use tables when reporting results
 * Don't add a test plan or a TL;DR.
 * Close related issues with `Closes #123`.
+* Squash review fixes into the commits they change to keep a clean linear history.
+* Prefer replying to review comments inline in their threads.
