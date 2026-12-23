@@ -80,11 +80,15 @@ static int32_t mz_stream_split_open_disk(void *stream, int32_t number_disk) {
     /* Construct disk path */
     if (disk_part > 0) {
         for (i = (int32_t)strlen(split->path_disk) - 1; i >= 0; i -= 1) {
+            if (mz_os_is_dir_separator(split->path_disk[i]))
+                return MZ_PARAM_ERROR;
             if (split->path_disk[i] != '.')
                 continue;
             snprintf(&split->path_disk[i], split->path_disk_size - (uint32_t)i, ".z%02" PRId32, number_disk + 1);
             break;
         }
+        if (i < 0)
+            return MZ_PARAM_ERROR;
     } else {
         strncpy(split->path_disk, split->path_cd, split->path_disk_size - 1);
         split->path_disk[split->path_disk_size - 1] = 0;
