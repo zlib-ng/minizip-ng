@@ -38,13 +38,13 @@ These rules apply to comments, documentation, commit messages, and pull request 
 * Check formatting with clang-format before committing.
 * Split logically independent changes into separate commits, ordered so each one builds on the last.
 * Always prefer to amend existing commits instead of creating new ones.
-* Start the title with a lowercase component prefix.
+* Use conventional commit style for the title.
 * Scope the body to the commit itself, without referencing other commits or narrating the debugging session.
 * Don't put tables or trees in the body.
 
 ## Pull Requests
 
-* Use the same title format as commits.
+* Use conventional commit style for the title, the same as commits.
 * State how you are using the project and how the problem was encountered, provide sources.
 * Prove who you are.
 * Use trees to represent callstacks
