@@ -327,11 +327,10 @@ TEST(stream_buffered, refill_after_short_read) {
     EXPECT_EQ(mz_stream_read(buffered_stream, output, 100), 100);
 
     mz_stream_mem_set_buffer(mem_stream, input, sizeof(input));
-    EXPECT_EQ(mz_stream_read(buffered_stream, output, sizeof(output)), (int32_t)sizeof(output));
+    EXPECT_EQ(mz_stream_read(buffered_stream, output, (int32_t)sizeof(output)), (int32_t)sizeof(output));
     EXPECT_EQ(memcmp(output, input + 100, sizeof(output)), 0);
 
     mz_stream_close(buffered_stream);
     mz_stream_buffered_delete(&buffered_stream);
     mz_stream_mem_delete(&mem_stream);
 }
-
