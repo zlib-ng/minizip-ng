@@ -105,6 +105,56 @@ TEST_F(zip_writer_test, skips_archive_added_by_file) {
     EXPECT_EQ(read_entry_names(), std::vector<std::string>{"entry.txt"});
 }
 
+static int32_t open_entry(const mz_zip_file *file_info) {
+    void *mem_stream = mz_stream_mem_create();
+    void *zip = mz_zip_create();
+    int32_t err = MZ_OK;
+
+    EXPECT_EQ(mz_stream_mem_open(mem_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+    EXPECT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_WRITE | MZ_OPEN_MODE_CREATE), MZ_OK);
+    err = mz_zip_entry_write_open(zip, file_info, 0, 1, nullptr);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+    return err;
+}
+
+TEST(zip_writer_limits, rejects_directory_name_over_16bit_limit) {
+    mz_zip_file file_info = {};
+    std::string name(UINT16_MAX, 'a');
+
+    /* The slash appended to directory names pushes the length past the limit */
+    file_info.filename = name.c_str();
+    file_info.external_fa = 0x10;
+    EXPECT_EQ(open_entry(&file_info), MZ_PARAM_ERROR);
+
+    name.pop_back();
+    file_info.filename = name.c_str();
+    EXPECT_EQ(open_entry(&file_info), MZ_OK);
+}
+
+TEST(zip_writer_limits, rejects_extrafield_over_16bit_limit) {
+    mz_zip_file file_info = {};
+    std::vector<uint8_t> extrafield(UINT16_MAX);
+
+    /* One record of type 0x9999 that fills the whole extra field */
+    extrafield[0] = 0x99;
+    extrafield[1] = 0x99;
+    extrafield[2] = 0xfb;
+    extrafield[3] = 0xff;
+
+    file_info.filename = "entry.txt";
+    file_info.extrafield = extrafield.data();
+    file_info.extrafield_size = UINT16_MAX;
+    file_info.zip64 = MZ_ZIP64_DISABLE;
+    EXPECT_EQ(open_entry(&file_info), MZ_OK);
+
+    file_info.zip64 = MZ_ZIP64_FORCE;
+    EXPECT_EQ(open_entry(&file_info), MZ_PARAM_ERROR);
+}
+
 #if defined(HAVE_CRYPT_BACKEND) && defined(HAVE_WZAES)
 TEST(zip_writer_hash, skips_encrypted_entries) {
     const char contents[] = "contents";
