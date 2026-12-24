@@ -1189,14 +1189,14 @@ int32_t mz_zip_writer_zip_cd(void *handle) {
     mz_zip_get_number_entry(writer->zip_handle, &number_entry);
     mz_zip_get_cd_mem_stream(writer->zip_handle, &cd_mem_stream);
     mz_stream_seek(cd_mem_stream, 0, MZ_SEEK_END);
-    cd_mem_length = (uint32_t)mz_stream_tell(cd_mem_stream);
+    cd_mem_length = mz_stream_tell(cd_mem_stream);
     mz_stream_seek(cd_mem_stream, 0, MZ_SEEK_SET);
 
     cd_file.filename = MZ_ZIP_CD_FILENAME;
     cd_file.modified_date = time(NULL);
     cd_file.version_madeby = MZ_VERSION_MADEBY;
     cd_file.compression_method = writer->compress_method;
-    cd_file.uncompressed_size = (int32_t)cd_mem_length;
+    cd_file.uncompressed_size = cd_mem_length;
     cd_file.flag = MZ_ZIP_FLAG_UTF8;
 
     if (writer->password)
