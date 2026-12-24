@@ -120,6 +120,85 @@ TEST(zip_entry_crypt, rejects_altered_pkcrypt_data) {
 }
 #endif
 
+#ifdef HAVE_PKCRYPT
+TEST(zip_entry_crypt, rejects_truncated_pkcrypt_header) {
+    const char contents[] = "contents";
+    const void *zip_buffer = nullptr;
+    void *mem_stream = mz_stream_mem_create();
+    void *zip = mz_zip_create();
+    mz_zip_file file_info = {};
+    int64_t zip_buffer_length = 0;
+    int64_t data_offset = 0;
+    int64_t truncated_size = MZ_PKCRYPT_HEADER_SIZE / 2;
+
+    ASSERT_NE(mem_stream, nullptr);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_WRITE), MZ_OK);
+
+    file_info.filename = "contents.txt";
+    file_info.modified_date = time(nullptr);
+    file_info.compression_method = MZ_COMPRESS_METHOD_STORE;
+    ASSERT_EQ(mz_zip_entry_write_open(zip, &file_info, 0, 0, "password"), MZ_OK);
+    data_offset = mz_stream_tell(mem_stream) - MZ_PKCRYPT_HEADER_SIZE;
+    ASSERT_EQ(mz_zip_entry_write(zip, contents, sizeof(contents)), (int32_t)sizeof(contents));
+    ASSERT_EQ(mz_zip_entry_close(zip), MZ_OK);
+    ASSERT_EQ(mz_zip_close(zip), MZ_OK);
+
+    mz_stream_mem_get_buffer(mem_stream, &zip_buffer);
+    mz_stream_mem_get_buffer_length(mem_stream, &zip_buffer_length);
+    memcpy((uint8_t *)zip_buffer + 18, &truncated_size, sizeof(int32_t));
+    for (int64_t i = 0; i + 4 <= zip_buffer_length; i++) {
+        uint8_t *ptr = (uint8_t *)zip_buffer + i;
+        if (ptr[0] == 'P' && ptr[1] == 'K' && ptr[2] == 1 && ptr[3] == 2)
+            memcpy(ptr + 20, &truncated_size, sizeof(int32_t));
+    }
+
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_READ), MZ_OK);
+    ASSERT_EQ(mz_zip_goto_first_entry(zip), MZ_OK);
+    EXPECT_EQ(mz_zip_entry_read_open(zip, 0, "password"), MZ_FORMAT_ERROR);
+    EXPECT_EQ(mz_stream_tell(mem_stream), data_offset);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
+
+TEST(zip_entry_crypt, writes_pkcrypt_entry_to_file) {
+    const char *archive_path = "pkcrypt_writer_test.zip";
+    const char contents[] = "contents";
+    char read_contents[sizeof(contents)] = {0};
+    void *writer = mz_zip_writer_create();
+    void *reader = mz_zip_reader_create();
+    mz_zip_file file_info = {};
+
+    ASSERT_NE(writer, nullptr);
+    ASSERT_NE(reader, nullptr);
+    mz_os_unlink(archive_path);
+    ASSERT_EQ(mz_zip_writer_open_file(writer, archive_path, 0, 0), MZ_OK);
+
+    mz_zip_writer_set_password(writer, "password");
+    file_info.filename = "contents.txt";
+    file_info.compression_method = MZ_COMPRESS_METHOD_STORE;
+    EXPECT_EQ(mz_zip_writer_add_buffer(writer, contents, sizeof(contents), &file_info), MZ_OK);
+    ASSERT_EQ(mz_zip_writer_close(writer), MZ_OK);
+
+    ASSERT_EQ(mz_zip_reader_open_file(reader, archive_path), MZ_OK);
+    mz_zip_reader_set_password(reader, "password");
+    ASSERT_EQ(mz_zip_reader_goto_first_entry(reader), MZ_OK);
+    ASSERT_EQ(mz_zip_reader_entry_open(reader), MZ_OK);
+    EXPECT_EQ(mz_zip_reader_entry_read(reader, read_contents, sizeof(read_contents)), (int32_t)sizeof(contents));
+    EXPECT_STREQ(read_contents, contents);
+    EXPECT_EQ(mz_zip_reader_entry_close(reader), MZ_OK);
+    ASSERT_EQ(mz_zip_reader_close(reader), MZ_OK);
+
+    mz_zip_reader_delete(&reader);
+    mz_zip_writer_delete(&writer);
+    mz_os_unlink(archive_path);
+}
+#endif
+
 #ifdef HAVE_WZAES
 TEST(zip_entry_crypt, rejects_altered_aes1_data) {
     test_altered_encrypted_entry(1);
