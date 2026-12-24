@@ -146,6 +146,33 @@ TEST(stream, bzip) {
 TEST(stream, lzma) {
     return test_compress("lzma", mz_stream_lzma_create);
 }
+
+#ifndef MZ_ZIP_NO_DECOMPRESSION
+TEST(stream, lzma_truncated_header) {
+    uint8_t data[17] = {0};
+    uint8_t buf[16] = {0};
+    void *mem_stream = mz_stream_mem_create();
+    void *lzma_stream = mz_stream_lzma_create();
+
+    ASSERT_NE(mem_stream, nullptr);
+    ASSERT_NE(lzma_stream, nullptr);
+
+    mz_stream_mem_set_buffer(mem_stream, data, sizeof(data));
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+
+    mz_stream_set_base(lzma_stream, mem_stream);
+    mz_stream_set_prop_int64(lzma_stream, MZ_STREAM_PROP_TOTAL_IN_MAX, 6);
+    ASSERT_EQ(mz_stream_open(lzma_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+
+    EXPECT_LT(mz_stream_read(lzma_stream, buf, sizeof(buf)), 0);
+    EXPECT_EQ(mz_stream_tell(mem_stream), 6);
+
+    mz_stream_close(lzma_stream);
+    mz_stream_delete(&lzma_stream);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
+#endif
 #endif
 #ifdef HAVE_PPMD
 TEST(stream, ppmd) {
