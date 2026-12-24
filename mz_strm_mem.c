@@ -100,9 +100,14 @@ int32_t mz_stream_mem_is_open(void *stream) {
 int32_t mz_stream_mem_read(void *stream, void *buf, int32_t size) {
     mz_stream_mem *mem = (mz_stream_mem *)stream;
 
+    if (size < 0)
+        return MZ_PARAM_ERROR;
+    if (size == 0 || !mem->buffer || mem->position < 0 || mem->position >= mem->size || mem->position >= mem->limit)
+        return 0;
+
     if (size > mem->size - mem->position)
         size = (int32_t)(mem->size - mem->position);
-    if (mem->position + size > mem->limit)
+    if (size > mem->limit - mem->position)
         size = (int32_t)(mem->limit - mem->position);
 
     if (size <= 0)
@@ -119,24 +124,32 @@ int32_t mz_stream_mem_write(void *stream, const void *buf, int32_t size) {
     int64_t new_size = 0;
     int32_t err = MZ_OK;
 
-    if (!size)
-        return size;
+    if (size < 0)
+        return MZ_PARAM_ERROR;
+    if (size == 0)
+        return 0;
+    if (mem->position < 0 || mem->size < 0 || mem->position > mem->size)
+        return MZ_WRITE_ERROR;
 
     if (size > mem->size - mem->position) {
         if (mem->mode & MZ_OPEN_MODE_CREATE) {
-            new_size = mem->size;
-            if (size < mem->grow_size)
-                new_size += mem->grow_size;
-            else
-                new_size += size;
+            int64_t grow = (size < mem->grow_size) ? mem->grow_size : size;
+            if (grow < 0 || mem->size > INT64_MAX - grow)
+                return MZ_BUF_ERROR;
+            new_size = mem->size + grow;
 
             err = mz_stream_mem_set_size(stream, new_size);
             if (err != MZ_OK)
                 return err;
         } else {
             size = (int32_t)(mem->size - mem->position);
+            if (size <= 0)
+                return 0;
         }
     }
+
+    if (!mem->buffer)
+        return MZ_BUF_ERROR;
 
     memcpy(mem->buffer + mem->position, buf, (size_t)size);
 
@@ -159,12 +172,15 @@ int32_t mz_stream_mem_seek(void *stream, int64_t offset, int32_t origin) {
 
     switch (origin) {
     case MZ_SEEK_CUR:
-        if (offset > INT64_MAX - mem->position)
+        if ((offset > 0 && mem->position > INT64_MAX - offset) ||
+            (offset < 0 && mem->position < INT64_MIN - offset))
             return MZ_SEEK_ERROR;
         new_pos = mem->position + offset;
         break;
     case MZ_SEEK_END:
-        if ((mem->limit < 0) || (offset > INT64_MAX - mem->limit))
+        if ((mem->limit < 0) ||
+            (offset > 0 && mem->limit > INT64_MAX - offset) ||
+            (offset < 0 && mem->limit < INT64_MIN - offset))
             return MZ_SEEK_ERROR;
         new_pos = mem->limit + offset;
         break;

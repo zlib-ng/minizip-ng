@@ -146,7 +146,16 @@ int32_t mz_stream_wzaes_read(void *stream, void *buf, int32_t size) {
     int32_t bytes_to_read = size;
     int32_t read = 0;
 
+    if (size < 0)
+        return MZ_PARAM_ERROR;
+    if (size == 0)
+        return 0;
+
+    if (wzaes->max_total_in < MZ_AES_FOOTER_SIZE)
+        return 0;
     max_total_in = wzaes->max_total_in - MZ_AES_FOOTER_SIZE;
+    if (wzaes->total_in >= max_total_in)
+        return 0;
     if ((int64_t)bytes_to_read > (max_total_in - wzaes->total_in))
         bytes_to_read = (int32_t)(max_total_in - wzaes->total_in);
 
@@ -172,6 +181,8 @@ int32_t mz_stream_wzaes_write(void *stream, const void *buf, int32_t size) {
 
     if (size < 0)
         return MZ_PARAM_ERROR;
+    if (size == 0)
+        return 0;
 
     do {
         if (bytes_to_write > (size - total_written))
