@@ -10,6 +10,7 @@
 
 #include "mz.h"
 #include "mz_strm.h"
+#include "mz_strm_buf.h"
 #include "mz_strm_mem.h"
 
 #include <cstring>
@@ -304,4 +305,61 @@ TEST_F(stream_mem, reject_negative_write_size) {
     ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
     EXPECT_EQ(mz_stream_write(mem_stream, input, -1), MZ_PARAM_ERROR);
     EXPECT_EQ(mz_stream_write(mem_stream, input, sizeof(input)), sizeof(input));
+}
+
+class stream_buffered : public ::testing::Test {
+  protected:
+    void *mem_stream = NULL;
+    void *buf_stream = NULL;
+
+    void SetUp() override {
+        mem_stream = mz_stream_mem_create();
+        ASSERT_NE(mem_stream, nullptr);
+        buf_stream = mz_stream_buffered_create();
+        ASSERT_NE(buf_stream, nullptr);
+        mz_stream_set_base(buf_stream, mem_stream);
+    }
+
+    void TearDown() override {
+        mz_stream_buffered_delete(&buf_stream);
+        mz_stream_mem_delete(&mem_stream);
+    }
+};
+
+TEST_F(stream_buffered, reject_seek_before_read_buffer) {
+    uint8_t input[64];
+    uint8_t output[16] = {0};
+
+    memset(input, 0x5a, sizeof(input));
+    mz_stream_mem_set_buffer(mem_stream, input, sizeof(input));
+
+    ASSERT_EQ(mz_stream_buffered_open(buf_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+    ASSERT_EQ(mz_stream_read(buf_stream, output, sizeof(output)), (int32_t)sizeof(output));
+
+    /* A relative seek back inside the buffer keeps working */
+    ASSERT_EQ(mz_stream_seek(buf_stream, -8, MZ_SEEK_CUR), MZ_OK);
+    EXPECT_EQ(mz_stream_tell(buf_stream), 8);
+    ASSERT_EQ(mz_stream_read(buf_stream, output, 8), 8);
+    EXPECT_EQ(memcmp(output, input, 8), 0);
+
+    EXPECT_EQ(mz_stream_seek(buf_stream, -32, MZ_SEEK_CUR), MZ_SEEK_ERROR);
+
+    EXPECT_EQ(mz_stream_buffered_close(buf_stream), MZ_OK);
+}
+
+TEST_F(stream_buffered, reject_seek_before_write_buffer) {
+    uint8_t input[16];
+
+    memset(input, 0x5a, sizeof(input));
+
+    ASSERT_EQ(mz_stream_buffered_open(buf_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_stream_write(buf_stream, input, sizeof(input)), (int32_t)sizeof(input));
+
+    /* A relative seek back inside the buffer keeps working */
+    ASSERT_EQ(mz_stream_seek(buf_stream, -8, MZ_SEEK_CUR), MZ_OK);
+    ASSERT_EQ(mz_stream_write(buf_stream, input, 8), 8);
+
+    EXPECT_EQ(mz_stream_seek(buf_stream, -1000000, MZ_SEEK_CUR), MZ_SEEK_ERROR);
+
+    EXPECT_EQ(mz_stream_buffered_close(buf_stream), MZ_OK);
 }
