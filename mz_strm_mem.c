@@ -100,6 +100,8 @@ int32_t mz_stream_mem_is_open(void *stream) {
 int32_t mz_stream_mem_read(void *stream, void *buf, int32_t size) {
     mz_stream_mem *mem = (mz_stream_mem *)stream;
 
+    if (mem->position >= mem->limit)
+        return 0;
     if (size > mem->size - mem->position)
         size = (int32_t)(mem->size - mem->position);
     if (mem->position + size > mem->limit)
