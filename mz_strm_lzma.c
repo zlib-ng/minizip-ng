@@ -116,6 +116,9 @@ int32_t mz_stream_lzma_open(void *stream, const char *path, int32_t mode) {
         lzma->lstream.avail_in = 0;
 
         if (lzma->method == MZ_COMPRESS_METHOD_LZMA) {
+            if (lzma->max_total_in > 0 && lzma->max_total_in < MZ_LZMA_MAGIC_SIZE)
+                return MZ_STREAM_ERROR;
+
             mz_stream_read_uint8(lzma->stream.base, &major);
             mz_stream_read_uint8(lzma->stream.base, &minor);
             mz_stream_read_uint16(lzma->stream.base, (uint16_t *)&size);
@@ -174,9 +177,8 @@ int32_t mz_stream_lzma_read(void *stream, void *buf, int32_t size) {
                     bytes_to_read = (int32_t)(lzma->max_total_in - lzma->total_in);
             }
 
-            if (lzma->header) {
+            if (lzma->header && bytes_to_read > MZ_LZMA_ZIP_HEADER_SIZE - lzma->header_size)
                 bytes_to_read = MZ_LZMA_ZIP_HEADER_SIZE - lzma->header_size;
-            }
 
             read = mz_stream_read(lzma->stream.base, lzma->buffer, bytes_to_read);
 
