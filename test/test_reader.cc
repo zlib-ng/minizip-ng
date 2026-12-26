@@ -40,6 +40,34 @@ TEST(zip_reader, rejects_out_of_bounds_eocd_offset) {
     mz_zip_reader_delete(&reader);
 }
 
+TEST(zip_reader, rejects_entry_over_declared_size) {
+    mz_zip_file file_info = {};
+    void *mem_stream = mz_stream_mem_create();
+    void *zip = mz_zip_create();
+    char buf[8] = {};
+
+    file_info.filename = "entry.txt";
+    file_info.compression_method = MZ_COMPRESS_METHOD_STORE;
+
+    /* The entry holds 8 bytes and declares 4 */
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_WRITE | MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_zip_entry_write_open(zip, &file_info, 0, 0, nullptr), MZ_OK);
+    ASSERT_EQ(mz_zip_entry_write(zip, buf, sizeof(buf)), (int32_t)sizeof(buf));
+    ASSERT_EQ(mz_zip_entry_write_close(zip, 0, -1, 4), MZ_OK);
+    ASSERT_EQ(mz_zip_close(zip), MZ_OK);
+
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_READ), MZ_OK);
+    ASSERT_EQ(mz_zip_goto_first_entry(zip), MZ_OK);
+    ASSERT_EQ(mz_zip_entry_read_open(zip, 0, nullptr), MZ_OK);
+    EXPECT_EQ(mz_zip_entry_read(zip, buf, sizeof(buf)), MZ_FORMAT_ERROR);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
+
 #ifdef HAVE_CRYPT_BACKEND
 TEST(zip_reader_hash, rejects_oversized_digest) {
     const uint8_t hash_extrafield[] = {

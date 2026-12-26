@@ -1392,7 +1392,7 @@ static int32_t mz_zip_recover_cd(void *handle) {
             /* Update sizes if 4GB file is written with no ZIP64 support */
             if (local_file_info.uncompressed_size < UINT32_MAX) {
                 local_file_info.compressed_size = compressed_size;
-                local_file_info.uncompressed_size = 0;
+                local_file_info.uncompressed_size = INT64_MAX; /* unknown */
             }
         }
 
@@ -2100,6 +2100,7 @@ int32_t mz_zip_entry_write_open(void *handle, const mz_zip_file *file_info, int1
 
 int32_t mz_zip_entry_read(void *handle, void *buf, int32_t len) {
     mz_zip *zip = (mz_zip *)handle;
+    int64_t total_out = 0;
     int32_t read = 0;
 
     if (!zip || mz_zip_entry_is_open(zip) != MZ_OK)
@@ -2120,6 +2121,10 @@ int32_t mz_zip_entry_read(void *handle, void *buf, int32_t len) {
     else if ((read == 0) && (zip->file_info.flag & MZ_ZIP_FLAG_ENCRYPTED) &&
              (mz_stream_is_open(zip->crypt_stream) == MZ_OK))
         read = mz_stream_close(zip->crypt_stream);
+
+    mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_OUT, &total_out);
+    if (read > 0 && !zip->entry_raw && total_out > zip->file_info.uncompressed_size)
+        return MZ_FORMAT_ERROR;
 
     mz_zip_print("Zip - Entry - Read - %" PRId32 " (max %" PRId32 ")\n", read, len);
 
