@@ -141,4 +141,39 @@ TEST(zip_writer_hash, skips_encrypted_entries) {
     mz_stream_mem_close(mem_stream);
     mz_stream_mem_delete(&mem_stream);
 }
+
+TEST(zip_writer_zip_cd, encrypts_with_aes) {
+    const char contents[] = "contents";
+    void *mem_stream = mz_stream_mem_create();
+    void *writer = mz_zip_writer_create();
+    void *zip = mz_zip_create();
+    mz_zip_file file_info = {};
+    mz_zip_file *cd_info = nullptr;
+
+    ASSERT_NE(mem_stream, nullptr);
+    ASSERT_NE(writer, nullptr);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_zip_writer_open(writer, mem_stream, 0), MZ_OK);
+
+    mz_zip_writer_set_password(writer, "password");
+    mz_zip_writer_set_compress_method(writer, MZ_COMPRESS_METHOD_STORE);
+    mz_zip_writer_set_zip_cd(writer, 1);
+    file_info.filename = "encrypted.txt";
+    file_info.aes_version = MZ_AES_VERSION;
+    ASSERT_EQ(mz_zip_writer_add_buffer(writer, contents, sizeof(contents), &file_info), MZ_OK);
+    ASSERT_EQ(mz_zip_writer_close(writer), MZ_OK);
+
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_READ), MZ_OK);
+    ASSERT_EQ(mz_zip_goto_first_entry(zip), MZ_OK);
+    ASSERT_EQ(mz_zip_entry_get_info(zip, &cd_info), MZ_OK);
+    EXPECT_STREQ(cd_info->filename, "__cdcd__");
+    EXPECT_EQ(cd_info->aes_version, MZ_AES_VERSION);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_zip_writer_delete(&writer);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
 #endif

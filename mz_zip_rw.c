@@ -1201,6 +1201,8 @@ int32_t mz_zip_writer_zip_cd(void *handle) {
 
     if (writer->password)
         cd_file.flag |= MZ_ZIP_FLAG_ENCRYPTED;
+    if (writer->aes)
+        cd_file.aes_version = MZ_AES_VERSION;
 
     file_extra_stream = mz_stream_mem_create();
     if (!file_extra_stream)
@@ -1406,6 +1408,7 @@ int32_t mz_zip_writer_open_file_in_memory(void *handle, const char *path) {
 int32_t mz_zip_writer_close(void *handle) {
     mz_zip_writer *writer = (mz_zip_writer *)handle;
     int32_t err = MZ_OK;
+    int32_t err_close = MZ_OK;
 
     if (!writer)
         return MZ_PARAM_ERROR;
@@ -1414,9 +1417,11 @@ int32_t mz_zip_writer_close(void *handle) {
         if (writer->comment)
             mz_zip_set_comment(writer->zip_handle, writer->comment);
         if (writer->zip_cd)
-            mz_zip_writer_zip_cd(writer);
+            err = mz_zip_writer_zip_cd(writer);
 
-        err = mz_zip_close(writer->zip_handle);
+        err_close = mz_zip_close(writer->zip_handle);
+        if (err == MZ_OK)
+            err = err_close;
         mz_zip_delete(&writer->zip_handle);
     }
 
