@@ -607,7 +607,7 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
     uint64_t ntfs_time = 0;
     uint32_t reserved = 0;
     uint32_t dos_date = 0;
-    uint16_t extrafield_size = 0;
+    uint32_t extrafield_size = 0;
     uint16_t field_type = 0;
     uint16_t field_length = 0;
     uint16_t field_length_zip64 = 0;
@@ -704,6 +704,11 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
         extrafield_size += 4 + field_length_unix1;
     }
 
+    if (extrafield_size > UINT16_MAX) {
+        mz_stream_mem_delete(&file_extra_stream);
+        return MZ_PARAM_ERROR;
+    }
+
     if (local)
         err = mz_stream_write_uint32(stream, MZ_ZIP_MAGIC_LOCALHEADER);
     else {
@@ -775,7 +780,7 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
     if (err == MZ_OK)
         err = mz_stream_write_uint16(stream, filename_size);
     if (err == MZ_OK)
-        err = mz_stream_write_uint16(stream, extrafield_size);
+        err = mz_stream_write_uint16(stream, (uint16_t)extrafield_size);
 
     if (!local) {
         if (file_info->comment) {
@@ -2056,6 +2061,8 @@ int32_t mz_zip_entry_write_open(void *handle, const mz_zip_file *file_info, int1
 
     if (mz_zip_attrib_is_dir(zip->file_info.external_fa, zip->file_info.version_madeby) == MZ_OK)
         is_dir = 1;
+    if (strlen(file_info->filename) + is_dir > UINT16_MAX)
+        return MZ_PARAM_ERROR;
 
     if (!raw && !is_dir) {
         if (zip->data_descriptor)
