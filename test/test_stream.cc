@@ -313,7 +313,8 @@ TEST(stream_buffered, refill_after_short_read) {
     void *mem_stream = NULL;
     void *buffered_stream = NULL;
 
-    memset(input, 0x43, sizeof(input));
+    for (size_t i = 0; i < sizeof(input); i++)
+        input[i] = (uint8_t)(i % 251);
 
     mem_stream = mz_stream_mem_create();
     ASSERT_NE(mem_stream, nullptr);
@@ -325,6 +326,7 @@ TEST(stream_buffered, refill_after_short_read) {
     ASSERT_EQ(mz_stream_open(buffered_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
 
     EXPECT_EQ(mz_stream_read(buffered_stream, output, 100), 100);
+    EXPECT_EQ(memcmp(output, input, 100), 0);
 
     mz_stream_mem_set_buffer(mem_stream, input, sizeof(input));
     EXPECT_EQ(mz_stream_read(buffered_stream, output, (int32_t)sizeof(output)), (int32_t)sizeof(output));
