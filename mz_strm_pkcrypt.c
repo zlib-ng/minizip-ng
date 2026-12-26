@@ -142,6 +142,8 @@ int32_t mz_stream_pkcrypt_open(void *stream, const char *path, int32_t mode) {
 
         pkcrypt->total_out += MZ_PKCRYPT_HEADER_SIZE;
     } else if (mode & MZ_OPEN_MODE_READ) {
+        if (pkcrypt->max_total_in > 0 && pkcrypt->max_total_in < (int64_t)sizeof(header))
+            return MZ_FORMAT_ERROR;
         if (mz_stream_read(pkcrypt->stream.base, header, sizeof(header)) != sizeof(header))
             return MZ_READ_ERROR;
 

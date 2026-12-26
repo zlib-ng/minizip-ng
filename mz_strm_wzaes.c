@@ -86,6 +86,9 @@ int32_t mz_stream_wzaes_open(void *stream, const char *path, int32_t mode) {
     if (mode & MZ_OPEN_MODE_WRITE) {
         mz_crypt_rand(salt_value, salt_length);
     } else if (mode & MZ_OPEN_MODE_READ) {
+        if (wzaes->max_total_in > 0 &&
+            wzaes->max_total_in < salt_length + MZ_AES_PW_VERIFY_SIZE + MZ_AES_AUTHCODE_SIZE)
+            return MZ_FORMAT_ERROR;
         if (mz_stream_read(wzaes->stream.base, salt_value, salt_length) != salt_length)
             return MZ_READ_ERROR;
     } else {

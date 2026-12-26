@@ -1818,7 +1818,17 @@ static int32_t mz_zip_entry_open_int(void *handle, uint8_t raw, int16_t compress
 
         mz_stream_set_base(zip->crypt_stream, zip->stream);
 
-        err = mz_stream_open(zip->crypt_stream, NULL, zip->open_mode);
+        if (use_crypt && (zip->open_mode & MZ_OPEN_MODE_READ) && !(zip->open_mode & MZ_OPEN_MODE_WRITE)) {
+            mz_stream_set_prop_int64(zip->crypt_stream, MZ_STREAM_PROP_TOTAL_IN_MAX,
+                                     zip->file_info.compressed_size);
+            if (mz_stream_get_prop_int64(zip->crypt_stream, MZ_STREAM_PROP_HEADER_SIZE, &header_size) == MZ_OK &&
+                mz_stream_get_prop_int64(zip->crypt_stream, MZ_STREAM_PROP_FOOTER_SIZE, &footer_size) == MZ_OK &&
+                zip->file_info.compressed_size < header_size + footer_size)
+                err = MZ_FORMAT_ERROR;
+        }
+
+        if (err == MZ_OK)
+            err = mz_stream_open(zip->crypt_stream, NULL, zip->open_mode);
     }
 
     if (err == MZ_OK) {
