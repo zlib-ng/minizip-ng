@@ -291,28 +291,7 @@ int32_t mz_stream_buffered_seek(void *stream, int64_t offset, int32_t origin) {
         break;
 
     case MZ_SEEK_CUR:
-
-        if (buffered->readbuf_len > 0) {
-            if (offset <= ((int64_t)buffered->readbuf_len - buffered->readbuf_pos)) {
-                buffered->readbuf_pos += (uint32_t)offset;
-                return MZ_OK;
-            }
-            offset -= ((int64_t)buffered->readbuf_len - buffered->readbuf_pos);
-            buffered->position += offset;
-        }
-        if (buffered->writebuf_len > 0) {
-            if (offset <= ((int64_t)buffered->writebuf_len - buffered->writebuf_pos)) {
-                buffered->writebuf_pos += (uint32_t)offset;
-                return MZ_OK;
-            }
-            /* offset -= (buffered->writebuf_len - buffered->writebuf_pos); */
-        }
-
-        err = mz_stream_buffered_flush(stream, &bytes_flushed);
-        if (err != MZ_OK)
-            return err;
-
-        break;
+        return mz_stream_buffered_seek(stream, mz_stream_buffered_tell(stream) + offset, MZ_SEEK_SET);
 
     case MZ_SEEK_END:
 

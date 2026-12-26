@@ -10,6 +10,7 @@
 
 #include "mz.h"
 #include "mz_strm.h"
+#include "mz_strm_buf.h"
 #include "mz_strm_mem.h"
 
 #include <cstring>
@@ -304,4 +305,37 @@ TEST_F(stream_mem, reject_negative_write_size) {
     ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
     EXPECT_EQ(mz_stream_write(mem_stream, input, -1), MZ_PARAM_ERROR);
     EXPECT_EQ(mz_stream_write(mem_stream, input, sizeof(input)), sizeof(input));
+}
+
+TEST(stream_buffered, seek_cur_before_readbuf) {
+    uint8_t input[128];
+    uint8_t output[16] = {0};
+    for (size_t i = 0; i < sizeof(input); i++)
+        input[i] = (uint8_t)i;
+
+    void *mem_stream = mz_stream_mem_create();
+    ASSERT_NE(mem_stream, nullptr);
+    mz_stream_mem_set_buffer(mem_stream, input, sizeof(input));
+
+    void *buf_stream = mz_stream_buffered_create();
+    ASSERT_NE(buf_stream, nullptr);
+    mz_stream_set_base(buf_stream, mem_stream);
+    ASSERT_EQ(mz_stream_buffered_open(buf_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+
+    ASSERT_EQ(mz_stream_seek(buf_stream, 64, MZ_SEEK_SET), MZ_OK);
+    ASSERT_EQ(mz_stream_read(buf_stream, output, 16), 16);
+    EXPECT_EQ(memcmp(output, input + 64, 16), 0);
+
+    /* Seek backward past the start of readbuf into earlier stream data */
+    ASSERT_EQ(mz_stream_seek(buf_stream, -48, MZ_SEEK_CUR), MZ_OK);
+    EXPECT_EQ(mz_stream_tell(buf_stream), 32);
+    ASSERT_EQ(mz_stream_read(buf_stream, output, 16), 16);
+    EXPECT_EQ(memcmp(output, input + 32, 16), 0);
+
+    /* Seek backward past the start of the entire stream must fail */
+    EXPECT_NE(mz_stream_seek(buf_stream, -100, MZ_SEEK_CUR), MZ_OK);
+
+    mz_stream_buffered_close(buf_stream);
+    mz_stream_buffered_delete(&buf_stream);
+    mz_stream_mem_delete(&mem_stream);
 }
