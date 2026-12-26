@@ -319,6 +319,20 @@ TEST_F(zip_reader_confinement_test, rejects_symlink_chain_outside_destination) {
     EXPECT_NE(mz_os_file_exists((root_path + "/escaped.txt").c_str()), MZ_OK);
 }
 
+TEST_F(zip_reader_confinement_test, allows_symlink_chain_inside_destination) {
+    ASSERT_EQ(mkdir((destination + "/target").c_str(), 0755), 0);
+    ASSERT_EQ(symlink("target", (destination + "/a").c_str()), 0);
+    ASSERT_EQ(symlink("a", (destination + "/b").c_str()), 0);
+    write_entry("b/inside.txt", "inside");
+
+    reader = mz_zip_reader_create();
+    ASSERT_NE(reader, nullptr);
+    ASSERT_EQ(mz_zip_reader_open_file(reader, archive.c_str()), MZ_OK);
+    ASSERT_EQ(chdir(destination.c_str()), 0);
+    EXPECT_EQ(mz_zip_reader_save_all(reader, "."), MZ_OK);
+    EXPECT_EQ(mz_os_file_exists((destination + "/target/inside.txt").c_str()), MZ_OK);
+}
+
 TEST_F(zip_reader_confinement_test, checks_resolved_base_boundary) {
     std::string alias = root_path + "/alias";
     std::string sibling = destination + "_sibling";

@@ -147,6 +147,8 @@ constexpr symlink_base_param symlink_base_tests[] = {
     {      "base\\link",          "inside.txt", "base",  true},
     { "base\\sub\\link",      "..\\inside.txt", "base",  true},
     {      "base\\link",            "..\\base", "base",  true},
+    {         ".\\link",              "inside",    ".",  true},
+    {         ".\\link",                   ".",    ".",  true},
     /* Targets that resolve outside the base are rejected */
     {      "base\\link",         "..\\out.txt", "base", false},
     {"base\\a\\b\\link", "..\\..\\..\\out.txt", "base", false},
