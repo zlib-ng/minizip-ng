@@ -146,6 +146,38 @@ TEST(stream, bzip) {
 TEST(stream, lzma) {
     return test_compress("lzma", mz_stream_lzma_create);
 }
+
+#ifndef MZ_ZIP_NO_DECOMPRESSION
+TEST(stream, lzma_huge_dictionary_rejected) {
+    /* Crafted LZMA entry header claiming a ~2.25 GiB dictionary. The decoder
+       must refuse it via the memory limit instead of attempting a
+       multi-gigabyte allocation (issue #1115). */
+    uint8_t crafted[] = {0x05, 0x00, 0x05, 0x00, /* version + properties size */
+                         0x5d,                   /* lc/lp/pb properties */
+                         0x00, 0x03, 0x89, 0x86, /* dictionary size: 2257126144 */
+                         0x00, 0x00, 0x00, 0x00};
+    uint8_t buf[4096];
+    void *mem_stream = mz_stream_mem_create();
+    ASSERT_NE(mem_stream, nullptr);
+    mz_stream_mem_set_buffer(mem_stream, crafted, sizeof(crafted));
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+
+    void *lzma_stream = mz_stream_lzma_create();
+    ASSERT_NE(lzma_stream, nullptr);
+    mz_stream_set_base(lzma_stream, mem_stream);
+    ASSERT_EQ(mz_stream_open(lzma_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+    EXPECT_EQ(mz_stream_read(lzma_stream, buf, sizeof(buf)), MZ_DATA_ERROR);
+    /* 6 is LZMA_MEMLIMIT_ERROR; lzma.h is not on the test include path.
+       Asserting it proves the memory limit rejected the stream, since a
+       truncated stream would also return MZ_DATA_ERROR. */
+    EXPECT_EQ(mz_stream_error(lzma_stream), 6);
+    mz_stream_close(lzma_stream);
+    mz_stream_delete(&lzma_stream);
+
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
+#endif
 #endif
 #ifdef HAVE_PPMD
 TEST(stream, ppmd) {
