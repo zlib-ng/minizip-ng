@@ -1201,6 +1201,8 @@ int32_t mz_zip_writer_zip_cd(void *handle) {
 
     if (writer->password)
         cd_file.flag |= MZ_ZIP_FLAG_ENCRYPTED;
+    if (writer->aes)
+        cd_file.aes_version = MZ_AES_VERSION;
 
     file_extra_stream = mz_stream_mem_create();
     if (!file_extra_stream)
