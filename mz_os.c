@@ -365,10 +365,9 @@ target_cleanup:
 
 int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path) {
     char *check_path = NULL;
-    char *symlink_target = NULL;
+     
     size_t path_len = 0;
     size_t base_len = 0;
-    int32_t max_path = 1024;
     size_t pos = 0;
     size_t cmp_len = 0;
     int32_t err = MZ_OK;
@@ -416,28 +415,15 @@ int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path) {
                 continue;
         }
 
-        /* Allocate symlink target buffer on first use */
-        if (!symlink_target) {
-            symlink_target = (char *)calloc(1, max_path);
-            if (!symlink_target) {
-                err = MZ_MEM_ERROR;
-                break;
-            }
-        }
-
-        if (mz_os_read_symlink(check_path, symlink_target, max_path) != MZ_OK) {
-            err = MZ_EXIST_ERROR;
-            break;
-        }
-
-        /* Reject the component if its symlink target escapes the base path */
-        err = mz_path_is_symlink_target_safe(check_path, symlink_target, base_path);
-        if (err != MZ_OK)
-            break;
+        /* Reject symlinked dirs below base. A chain a to dot, then a/b to ../outside, resolves from the physical parent and can escape a lexical check. */
+       err = MZ_EXIST_ERROR;
+       break; 
     }
+   
+   
 
     free(check_path);
-    free(symlink_target);
+     
 
     return err;
 }
