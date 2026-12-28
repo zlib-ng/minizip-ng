@@ -320,18 +320,18 @@ else
 
 ### mz_dir_has_unsafe_symlink
 
-Checks if any existing component of a path is a symbolic link that escapes a base path. This function is used to prevent symlink-based path traversal attacks during archive extraction.
+Checks if any existing component of a path below a base path is a symbolic link. Such symlinks are rejected even if their targets stay inside the base path. This function is used to prevent symlink-based path traversal attacks during archive extraction.
 
 **Arguments**
 |Type|Name|Description|
 |-|-|-|
 |const char *|path|Path to check|
-|const char *|base_path|Base path that symlinks must not escape|
+|const char *|base_path|Base path below which symlinked components are not allowed|
 
 **Return**
 |Type|Description|
 |-|-|
-|int32_t|[MZ_ERROR](mz_error.md) code, MZ_OK if path is safe, MZ_EXIST_ERROR if an unsafe symlink is found.|
+|int32_t|[MZ_ERROR](mz_error.md) code, MZ_OK if path is safe, MZ_EXIST_ERROR if a symlinked component is found below the base path.|
 
 **Example**
 ```
