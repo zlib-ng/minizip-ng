@@ -107,7 +107,7 @@ int32_t mz_path_is_symlink_target_safe(const char *link_path, const char *target
 /* Checks if a symlink target resolves within base path. */
 
 int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path);
-/* Checks if any existing component of path is a symlink that escapes base path. */
+/* Checks if any existing component of path below base path is a symlink. */
 
 int32_t mz_dir_make(const char *path);
 /* Creates a directory recursively */
