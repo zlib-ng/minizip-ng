@@ -350,7 +350,7 @@ TEST_F(zip_reader_confinement_test, rejects_symlink_chain_escape) {
     reader = mz_zip_reader_create();
     ASSERT_NE(reader, nullptr);
     ASSERT_EQ(mz_zip_reader_open_file(reader, archive.c_str()), MZ_OK);
-    EXPECT_EQ(mz_zip_reader_save_all(reader, destination.c_str()), MZ_OK);
+    EXPECT_NE(mz_zip_reader_save_all(reader, destination.c_str()), MZ_OK);
     EXPECT_NE(mz_os_file_exists((outside + "/pwn.txt").c_str()), MZ_OK);
     unlink((destination + "/a").c_str());
     unlink(archive.c_str());
