@@ -283,6 +283,278 @@ void fill_ioapi64_filefunc(zlib_filefunc64_def *pzlib_filefunc_def) {
     pzlib_filefunc_def->opaque = NULL;
 }
 
+TEST_F(compat_test, unzip_seek_rejects_negative_position) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-seek.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-seek.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzSeek64(unzip, -1, SEEK_SET), UNZ_PARAMERROR);
+    EXPECT_EQ(unzSeek64(unzip, -100, SEEK_END), UNZ_PARAMERROR);
+    EXPECT_EQ(unzSeek64(unzip, 2, SEEK_SET), UNZ_OK);
+    EXPECT_EQ(unzSeek64(unzip, -3, SEEK_CUR), UNZ_PARAMERROR);
+    EXPECT_EQ(unzTell64(unzip), 2);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 3);
+    EXPECT_EQ(memcmp(buffer, "llo", 3), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), UNZ_PARAMERROR);
+    unzClose(unzip);
+    remove("compat-seek.zip");
+}
+
+TEST_F(compat_test, unzip_seek_back_rereads_stored_entry) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-seek-back.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-seek-back.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 3), 3);
+    EXPECT_EQ(memcmp(buffer, "hel", 3), 0);
+    EXPECT_EQ(unzSeek64(unzip, 0, SEEK_SET), UNZ_OK);
+    memset(buffer, 0, sizeof(buffer));
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 5), 5);
+    EXPECT_EQ(memcmp(buffer, "hello", 5), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-seek-back.zip");
+}
+
+TEST_F(compat_test, unzip_noop_seek_keeps_crc_verification) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+    std::vector<uint8_t> archive;
+    FILE *file = NULL;
+    size_t data_pos = 0;
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-noop-seek.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    /* Corrupt one stored byte so the entry no longer matches its CRC. */
+    file = fopen("compat-noop-seek.zip", "rb");
+    ASSERT_NE(file, nullptr);
+    fseek(file, 0, SEEK_END);
+    archive.resize((size_t)ftell(file));
+    fseek(file, 0, SEEK_SET);
+    ASSERT_EQ(fread(archive.data(), 1, archive.size(), file), archive.size());
+    fclose(file);
+    for (size_t i = 0; i + 5 <= archive.size(); i += 1) {
+        if (memcmp(&archive[i], "hello", 5) == 0) {
+            data_pos = i;
+            break;
+        }
+    }
+    ASSERT_GT(data_pos, 0u);
+    archive[data_pos] = 'H';
+    file = fopen("compat-noop-seek.zip", "wb");
+    ASSERT_NE(file, nullptr);
+    ASSERT_EQ(fwrite(archive.data(), 1, archive.size(), file), archive.size());
+    fclose(file);
+
+    unzip = unzOpen("compat-noop-seek.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    /* Seeking to the current position is a no-op for the sequential read,
+       so closing after a full read must still report the CRC mismatch. */
+    EXPECT_EQ(unzSeek64(unzip, 0, SEEK_SET), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 5);
+    EXPECT_EQ(memcmp(buffer, "Hello", 5), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), MZ_CRC_ERROR);
+    unzClose(unzip);
+    remove("compat-noop-seek.zip");
+}
+
+
+#if defined(HAVE_PKCRYPT) || defined(HAVE_WZAES)
+TEST_F(compat_test, unzip_seek_encrypted_stored_bounded_by_payload) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-seek-encrypted.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip3(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0, 0, -MAX_WBITS, 8, 0,
+                                   "password", 0),
+              ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-seek-encrypted.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFilePassword(unzip, "password"), UNZ_OK);
+    /* compressed_size includes the crypt header/footer; the payload is the
+       five stored bytes, so positions past it must be rejected up front
+       instead of being accepted and failing on the next read. */
+    EXPECT_EQ(unzSeek64(unzip, 6, SEEK_SET), UNZ_PARAMERROR);
+    EXPECT_EQ(unzSeek64(unzip, 1, SEEK_END), UNZ_PARAMERROR);
+    EXPECT_EQ(unzSeek64(unzip, 0, SEEK_END), UNZ_OK);
+    EXPECT_EQ(unzTell64(unzip), 5);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 0);
+    unzCloseCurrentFile(unzip);
+    unzClose(unzip);
+    remove("compat-seek-encrypted.zip");
+}
+#endif
+
+TEST_F(compat_test, unzip_zero_length_read_is_noop) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-zero-read.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "deflated.txt", &file_info, NULL, 0, NULL, 0, NULL, Z_DEFLATED, 6), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-zero-read.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 0), 0);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 5);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 0), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzGoToNextFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 0), 0);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 5);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 0), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-zero-read.zip");
+}
+
+TEST_F(compat_test, unzip_recovered_unknown_uncompressed_size) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+    std::vector<uint8_t> archive;
+    FILE *file = NULL;
+    size_t cd_pos = 0;
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-recovered.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    /* Without this the data descriptor restores the uncompressed size and
+       the unknown-size fallback below is never exercised. */
+    ASSERT_EQ(mz_zip_set_data_descriptor(zipGetHandle_MZ(zip), 0), MZ_OK);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "deflated.txt", &file_info, NULL, 0, NULL, 0, NULL, Z_DEFLATED, 6), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    /* Drop the central directory and clear the local uncompressed size,
+       leaving a recovered entry whose uncompressed size is unknown. */
+    file = fopen("compat-recovered.zip", "rb");
+    ASSERT_NE(file, nullptr);
+    fseek(file, 0, SEEK_END);
+    archive.resize((size_t)ftell(file));
+    fseek(file, 0, SEEK_SET);
+    ASSERT_EQ(fread(archive.data(), 1, archive.size(), file), archive.size());
+    fclose(file);
+    for (size_t i = 0; i + 4 <= archive.size(); i += 1) {
+        if (archive[i] == 'P' && archive[i + 1] == 'K' && archive[i + 2] == 1 && archive[i + 3] == 2) {
+            cd_pos = i;
+            break;
+        }
+    }
+    ASSERT_GT(cd_pos, 0u);
+    archive.resize(cd_pos);
+    memset(&archive[22], 0, 4);
+    file = fopen("compat-recovered.zip", "wb");
+    ASSERT_NE(file, nullptr);
+    ASSERT_EQ(fwrite(archive.data(), 1, archive.size(), file), archive.size());
+    fclose(file);
+
+    unzip = unzOpen("compat-recovered.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    {
+        unz_file_info64 recovered_info;
+        ASSERT_EQ(unzGetCurrentFileInfo64(unzip, &recovered_info, NULL, 0, NULL, 0, NULL, 0), UNZ_OK);
+        ASSERT_GT(recovered_info.compressed_size, 0);
+        ASSERT_EQ(recovered_info.uncompressed_size, 0);
+    }
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 5);
+    EXPECT_EQ(memcmp(buffer, "hello", 5), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-recovered.zip");
+}
+
+TEST_F(compat_test, unzip_raw_multiple_of_256_decodes_fully) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    std::string contents(1000, 'a');
+    std::vector<char> buffer(contents.size());
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-raw256.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "deflated.txt", &file_info, NULL, 0, NULL, 0, NULL, Z_DEFLATED, 6), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, contents.data(), (uint32_t)contents.size()), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-raw256.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    /* raw narrows to uint8_t for the decoder, so 256 decodes like 0; the
+       read clamp must use the same normalized value instead of truncating
+       the decoded output at the compressed size. */
+    ASSERT_EQ(unzOpenCurrentFile3(unzip, NULL, NULL, 256, NULL), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer.data(), (uint32_t)buffer.size()), (int)contents.size());
+    EXPECT_EQ(memcmp(buffer.data(), contents.data(), contents.size()), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-raw256.zip");
+}
+
 TEST_F(compat_test, unzip) {
     unzFile unzip;
 

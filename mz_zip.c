@@ -111,6 +111,7 @@ typedef struct mz_zip_s {
     uint8_t entry_scanned; /* entry header information read ok */
     uint8_t entry_opened;  /* entry is open for read/write */
     uint8_t entry_raw;     /* entry opened with raw mode */
+    uint8_t entry_seeked;  /* entry read position was seeked, crc check invalid */
     uint32_t entry_crc32;  /* entry crc32  */
 
     uint64_t number_entry;
@@ -1925,6 +1926,7 @@ static int32_t mz_zip_entry_open_int(void *handle, uint8_t raw, int16_t compress
     if (err == MZ_OK) {
         zip->entry_opened = 1;
         zip->entry_crc32 = 0;
+        zip->entry_seeked = 0;
     } else {
         mz_zip_entry_close_int(zip);
     }
@@ -2195,7 +2197,7 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
     }
 
     /* If entire entry was not read verification will fail */
-    if ((err == MZ_OK) && (!zip->entry_raw) &&
+    if ((err == MZ_OK) && (!zip->entry_raw) && (!zip->entry_seeked) &&
         ((total_in == zip->file_info.compressed_size) || (total_out == zip->file_info.uncompressed_size))) {
 #ifdef HAVE_WZAES
         /* AES zip version AE-1 will expect a valid crc as well */
@@ -2348,6 +2350,14 @@ int32_t mz_zip_entry_seek_local_header(void *handle) {
         return MZ_FORMAT_ERROR;
 
     return mz_stream_seek(zip->stream, zip->file_info.disk_offset + zip->disk_offset_shift, MZ_SEEK_SET);
+}
+
+int32_t mz_zip_entry_set_seeked(void *handle) {
+    mz_zip *zip = (mz_zip *)handle;
+    if (!zip)
+        return MZ_PARAM_ERROR;
+    zip->entry_seeked = 1;
+    return MZ_OK;
 }
 
 int32_t mz_zip_entry_get_compress_stream(void *handle, void **compress_stream) {

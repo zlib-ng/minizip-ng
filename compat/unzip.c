@@ -28,7 +28,23 @@ typedef struct mz_unzip_compat_s {
     uint64_t entry_index;
     int64_t entry_pos;
     int64_t total_out;
+    int32_t raw;
 } mz_unzip_compat;
+
+/* Payload size of a stored entry as seen by the decoder. For an encrypted
+   entry compressed_size also counts the crypt header and footer, which are
+   not seekable/readable payload; the entry open already recorded the
+   payload bound on the decoder stream. */
+static int64_t unzStoredPayloadSize(mz_unzip_compat *compat, mz_zip_file *file_info) {
+    void *entry_stream = NULL;
+    int64_t payload_size = 0;
+
+    if (mz_zip_entry_get_compress_stream(compat->handle, &entry_stream) == MZ_OK && entry_stream &&
+        mz_stream_get_prop_int64(entry_stream, MZ_STREAM_PROP_TOTAL_IN_MAX, &payload_size) == MZ_OK &&
+        payload_size >= 0)
+        return payload_size;
+    return file_info->compressed_size;
+}
 
 /***************************************************************************/
 
@@ -262,7 +278,10 @@ int unzOpenCurrentFile3(unzFile file, int *method, int *level, int raw, const ch
     }
 
     compat->total_out = 0;
-    err = mz_zip_entry_read_open(compat->handle, (uint8_t)raw, password);
+    /* Normalize once: the decoder takes a uint8_t, so the read clamp in
+       unzReadCurrentFile must see the same value (raw=256 decodes). */
+    compat->raw = (uint8_t)raw;
+    err = mz_zip_entry_read_open(compat->handle, (uint8_t)compat->raw, password);
     if (err == MZ_OK)
         err = mz_zip_entry_get_info(compat->handle, &file_info);
     if (err == MZ_OK) {
@@ -306,12 +325,41 @@ int unzOpenCurrentFile2(unzFile file, int *method, int *level, int raw) {
 
 int unzReadCurrentFile(unzFile file, void *buf, uint32_t len) {
     mz_unzip_compat *compat = (mz_unzip_compat *)file;
+    mz_zip_file *file_info = NULL;
+    int64_t remaining = 0;
     int32_t err = MZ_OK;
-    if (!compat || len >= INT32_MAX)
+    if (!compat || !buf || len >= INT32_MAX)
         return UNZ_PARAMERROR;
+    if (mz_zip_entry_is_open(compat->handle) != MZ_OK)
+        return UNZ_PARAMERROR;
+    err = mz_zip_entry_get_info(compat->handle, &file_info);
+    if (err != MZ_OK)
+        return err;
+    /* A zero-length read is a no-op for every entry type; without this it
+       returned an error for some entry types and zero for others. */
+    if (len == 0)
+        return 0;
+    /* The entry stream limits reads by the compressed size from the start
+       of the entry, so after a seek it can read past the end of the entry.
+       Clamp the read to the bytes remaining in the entry. A recovered
+       entry without a data descriptor can have an unknown uncompressed
+       size of zero with a positive compressed size; let the decoder
+       drive those reads instead of treating the entry as empty. */
+    if (file_info->compression_method == MZ_COMPRESS_METHOD_STORE)
+        remaining = unzStoredPayloadSize(compat, file_info) - compat->total_out;
+    else if (compat->raw)
+        remaining = file_info->compressed_size - compat->total_out;
+    else if (file_info->uncompressed_size > 0 || file_info->compressed_size == 0)
+        remaining = file_info->uncompressed_size - compat->total_out;
+    else
+        remaining = len;
+    if (remaining <= 0)
+        return 0;
+    if ((int64_t)len > remaining)
+        len = (uint32_t)remaining;
     err = mz_zip_entry_read(compat->handle, buf, (int32_t)len);
     if (err > 0)
-        compat->total_out += (uint32_t)err;
+        compat->total_out += err;
     return err;
 }
 
@@ -684,6 +732,7 @@ int unzSeek64(unzFile file, int64_t offset, int origin) {
     mz_unzip_compat *compat = (mz_unzip_compat *)file;
     mz_zip_file *file_info = NULL;
     int64_t position = 0;
+    int64_t payload_size = 0;
     int32_t err = MZ_OK;
     void *stream = NULL;
 
@@ -694,24 +743,63 @@ int unzSeek64(unzFile file, int64_t offset, int origin) {
         return err;
     if (file_info->compression_method != MZ_COMPRESS_METHOD_STORE)
         return UNZ_ERRNO;
+    /* Seek positions are payload offsets. For an encrypted entry the
+       compressed size includes the crypt header/footer, so bounding by it
+       accepted positions past the payload whose next read then failed. */
+    payload_size = unzStoredPayloadSize(compat, file_info);
 
-    if (origin == SEEK_SET)
+    if (origin == SEEK_SET) {
         position = offset;
-    else if (origin == SEEK_CUR)
+    } else if (origin == SEEK_CUR) {
+        if ((offset > 0 && compat->total_out > INT64_MAX - offset) ||
+            (offset < 0 && compat->total_out < INT64_MIN - offset))
+            return UNZ_PARAMERROR;
         position = compat->total_out + offset;
-    else if (origin == SEEK_END)
-        position = (int64_t)file_info->compressed_size + offset;
-    else
+    } else if (origin == SEEK_END) {
+        if ((offset > 0 && payload_size > INT64_MAX - offset) ||
+            (offset < 0 && payload_size < INT64_MIN - offset))
+            return UNZ_PARAMERROR;
+        position = payload_size + offset;
+    } else {
         return UNZ_PARAMERROR;
+    }
 
-    if (position > (int64_t)file_info->compressed_size)
+    /* A negative position would seek into the local header and the bytes
+       before the entry data, and leave the read position negative. */
+    if (position < 0 || position > payload_size)
+        return UNZ_PARAMERROR;
+    if (compat->entry_pos > INT64_MAX - position)
         return UNZ_PARAMERROR;
 
     err = mz_zip_get_stream(compat->handle, &stream);
     if (err == MZ_OK)
         err = mz_stream_seek(stream, compat->entry_pos + position, MZ_SEEK_SET);
-    if (err == MZ_OK)
+    if (err == MZ_OK) {
+        void *entry_stream = NULL;
+
+        /* A seek to the current position does not disturb the sequential
+           read, so it must not disable CRC verification on close. Only a
+           seek that actually moves the position invalidates the running
+           CRC, which covers exactly the bytes read so far. */
+        if (position != compat->total_out)
+            mz_zip_entry_set_seeked(compat->handle);
         compat->total_out = position;
+        /* The stored entry is read through raw decoder/crypt streams whose
+           total_in counters bound reads at the compressed size. Seeking the
+           base stream alone leaves them at the pre-seek position, so a
+           seek back would return short reads and then EOF. Resynchronize
+           every raw layer with the new position; layers that do not accept
+           counter updates (real crypt streams) are left alone. */
+        if (mz_zip_entry_get_compress_stream(compat->handle, &entry_stream) == MZ_OK) {
+            while (entry_stream) {
+                mz_stream_set_prop_int64(entry_stream, MZ_STREAM_PROP_TOTAL_IN, position);
+                mz_stream_set_prop_int64(entry_stream, MZ_STREAM_PROP_TOTAL_OUT, position);
+                entry_stream = mz_stream_get_base(entry_stream);
+                if (entry_stream == stream)
+                    break;
+            }
+        }
+    }
     return err;
 }
 
