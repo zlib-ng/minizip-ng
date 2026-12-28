@@ -292,7 +292,7 @@ class zip_reader_confinement_test : public ::testing::Test {
         void *writer = mz_zip_writer_create();
         ASSERT_NE(writer, nullptr);
         ASSERT_EQ(mz_zip_writer_open_file(writer, archive.c_str(), 0, 0), MZ_OK);
-        auto add_entry = [&](const char *filename, const char *contents, int32_t external_fa) {
+        auto add_entry = [&](const char *filename, const char *contents, uint32_t external_fa) {
             mz_zip_file file_info;
             memset(&file_info, 0, sizeof(file_info));
             file_info.filename = filename;
@@ -302,9 +302,9 @@ class zip_reader_confinement_test : public ::testing::Test {
             file_info.external_fa = external_fa;
             ASSERT_EQ(mz_zip_writer_add_buffer(writer, (void *)contents, (int32_t)strlen(contents), &file_info), MZ_OK);
         };
-        add_entry("a", ".", (0120777 << 16));
-        add_entry("a/b", "../outside", (0120777 << 16));
-        add_entry("a/b/pwn.txt", "pwned", (0100644 << 16));
+        add_entry("a", ".", ((uint32_t)0120777 << 16));
+        add_entry("a/b", "../outside", ((uint32_t)0120777 << 16));
+        add_entry("a/b/pwn.txt", "pwned", ((uint32_t)0100644 << 16));
         ASSERT_EQ(mz_zip_writer_close(writer), MZ_OK);
         mz_zip_writer_delete(&writer);
     }
