@@ -1354,9 +1354,8 @@ static int32_t mz_zip_recover_cd(void *handle) {
                 err = mz_stream_find_reverse(zip->stream, (const void *)descriptor_magic, sizeof(descriptor_magic),
                                              MZ_ZIP_SIZE_MAX_DATA_DESCRIPTOR, &descriptor_pos);
                 if (err == MZ_OK) {
-                    if (mz_zip_extrafield_contains(local_file_info.extrafield, local_file_info.extrafield_size,
-                                                   MZ_ZIP_EXTENSION_ZIP64, NULL) == MZ_OK)
-                        zip64 = 1;
+                    /* Some writers use 64-bit sizes without adding a zip64 extra field */
+                    zip64 = next_header_pos - descriptor_pos == MZ_ZIP_SIZE_MAX_DATA_DESCRIPTOR;
 
                     err =
                         mz_zip_entry_read_descriptor(zip->stream, zip64, &crc32, &compressed_size, &uncompressed_size);
