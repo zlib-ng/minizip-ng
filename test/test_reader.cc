@@ -288,6 +288,27 @@ class zip_reader_confinement_test : public ::testing::Test {
         mz_zip_writer_delete(&writer);
     }
 
+    void write_symlink_chain_archive() {
+        void *writer = mz_zip_writer_create();
+        ASSERT_NE(writer, nullptr);
+        ASSERT_EQ(mz_zip_writer_open_file(writer, archive.c_str(), 0, 0), MZ_OK);
+        auto add_entry = [&](const char *filename, const char *contents, int32_t external_fa) {
+            mz_zip_file file_info;
+            memset(&file_info, 0, sizeof(file_info));
+            file_info.filename = filename;
+            file_info.version_madeby = MZ_VERSION_MADEBY;
+            file_info.compression_method = MZ_COMPRESS_METHOD_STORE;
+            file_info.flag = MZ_ZIP_FLAG_UTF8;
+            file_info.external_fa = external_fa;
+            ASSERT_EQ(mz_zip_writer_add_buffer(writer, (void *)contents, (int32_t)strlen(contents), &file_info), MZ_OK);
+        };
+        add_entry("a", ".", (0120777 << 16));
+        add_entry("a/b", "../outside", (0120777 << 16));
+        add_entry("a/b/pwn.txt", "pwned", (0100644 << 16));
+        ASSERT_EQ(mz_zip_writer_close(writer), MZ_OK);
+        mz_zip_writer_delete(&writer);
+    }
+
     void *reader = nullptr;
     char *original_directory = nullptr;
     std::string root_path;
@@ -319,8 +340,22 @@ TEST_F(zip_reader_confinement_test, does_not_write_through_dangling_symlink) {
     unlink(archive.c_str());
 }
 
-/* A drive-letter-shaped prefix combined with doubled separators must not
-   escape the destination either (#1044) */
+/* A symlink chain must not escape the destination */
+    
+TEST_F(zip_reader_confinement_test, rejects_symlink_chain_escape) {
+    /* a -> . makes a/b physically land in the destination, so the
+       ../outside target of a/b would escape if it were only checked
+       lexically against a. Extraction must not traverse a. */
+    write_symlink_chain_archive();
+    reader = mz_zip_reader_create();
+    ASSERT_NE(reader, nullptr);
+    ASSERT_EQ(mz_zip_reader_open_file(reader, archive.c_str()), MZ_OK);
+    EXPECT_EQ(mz_zip_reader_save_all(reader, destination.c_str()), MZ_OK);
+    EXPECT_NE(mz_os_file_exists((outside + "/pwn.txt").c_str()), MZ_OK);
+    unlink((destination + "/a").c_str());
+    unlink(archive.c_str());
+}
+
 TEST_F(zip_reader_confinement_test, rejects_doubled_separator_drive_escape) {
     write_entry("//:/../pwned.txt", "escape");
 
