@@ -10,8 +10,10 @@
 
 #include "mz.h"
 #include "mz_strm.h"
+#include "mz_strm_buf.h"
 #include "mz_strm_mem.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include <gtest/gtest.h>
@@ -304,4 +306,101 @@ TEST_F(stream_mem, reject_negative_write_size) {
     ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
     EXPECT_EQ(mz_stream_write(mem_stream, input, -1), MZ_PARAM_ERROR);
     EXPECT_EQ(mz_stream_write(mem_stream, input, sizeof(input)), sizeof(input));
+}
+
+/* Base stream that hands back fewer bytes than asked for, like a pipe or a socket */
+#define TEST_SHORT_READ_SIZE (1000)
+
+static int32_t stream_short_open(void *stream, const char *path, int32_t mode) {
+    MZ_UNUSED(stream);
+    MZ_UNUSED(path);
+    MZ_UNUSED(mode);
+    return MZ_OK;
+}
+
+static int32_t stream_short_is_open(void *stream) {
+    MZ_UNUSED(stream);
+    return MZ_OK;
+}
+
+static int32_t stream_short_read(void *stream, void *buf, int32_t size) {
+    if (size > TEST_SHORT_READ_SIZE)
+        size = TEST_SHORT_READ_SIZE;
+    return mz_stream_read(((mz_stream *)stream)->base, buf, size);
+}
+
+static int32_t stream_short_write(void *stream, const void *buf, int32_t size) {
+    return mz_stream_write(((mz_stream *)stream)->base, buf, size);
+}
+
+static int64_t stream_short_tell(void *stream) {
+    return mz_stream_tell(((mz_stream *)stream)->base);
+}
+
+static int32_t stream_short_seek(void *stream, int64_t offset, int32_t origin) {
+    return mz_stream_seek(((mz_stream *)stream)->base, offset, origin);
+}
+
+static int32_t stream_short_close(void *stream) {
+    MZ_UNUSED(stream);
+    return MZ_OK;
+}
+
+static int32_t stream_short_error(void *stream) {
+    return mz_stream_error(((mz_stream *)stream)->base);
+}
+
+static mz_stream_vtbl stream_short_vtbl = {stream_short_open,
+                                           stream_short_is_open,
+                                           stream_short_read,
+                                           stream_short_write,
+                                           stream_short_tell,
+                                           stream_short_seek,
+                                           stream_short_close,
+                                           stream_short_error,
+                                           NULL,
+                                           NULL,
+                                           NULL,
+                                           NULL};
+
+TEST(stream_buffered, read_past_short_read) {
+    void *mem_stream = NULL;
+    void *buffered_stream = NULL;
+    mz_stream short_stream;
+    const int32_t size = 40000;
+    uint8_t *input = (uint8_t *)malloc(size);
+    uint8_t *output = (uint8_t *)malloc(size);
+    int32_t i = 0;
+
+    ASSERT_NE(input, nullptr);
+    ASSERT_NE(output, nullptr);
+
+    for (i = 0; i < size; i++)
+        input[i] = (uint8_t)i;
+
+    mem_stream = mz_stream_mem_create();
+    ASSERT_NE(mem_stream, nullptr);
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_stream_mem_write(mem_stream, input, size), size);
+    ASSERT_EQ(mz_stream_mem_seek(mem_stream, 0, MZ_SEEK_SET), MZ_OK);
+
+    memset(&short_stream, 0, sizeof(short_stream));
+    short_stream.vtbl = &stream_short_vtbl;
+    mz_stream_set_base(&short_stream, mem_stream);
+
+    buffered_stream = mz_stream_buffered_create();
+    ASSERT_NE(buffered_stream, nullptr);
+    mz_stream_set_base(buffered_stream, &short_stream);
+    ASSERT_EQ(mz_stream_buffered_open(buffered_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+
+    EXPECT_EQ(mz_stream_buffered_read(buffered_stream, output, size), size);
+    EXPECT_EQ(memcmp(input, output, (size_t)size), 0);
+
+    mz_stream_buffered_close(buffered_stream);
+    mz_stream_buffered_delete(&buffered_stream);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+
+    free(output);
+    free(input);
 }
