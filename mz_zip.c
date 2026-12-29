@@ -2017,11 +2017,15 @@ int32_t mz_zip_entry_write_open(void *handle, const mz_zip_file *file_info, int1
     extrafield_pos = mz_stream_tell(zip->file_info_stream);
     if (file_info->extrafield)
         mz_stream_write(zip->file_info_stream, file_info->extrafield, file_info->extrafield_size);
+    else
+        zip->file_info.extrafield_size = 0;
     mz_stream_write_uint8(zip->file_info_stream, 0);
 
     comment_pos = mz_stream_tell(zip->file_info_stream);
     if (file_info->comment)
         mz_stream_write(zip->file_info_stream, file_info->comment, file_info->comment_size);
+    else
+        zip->file_info.comment_size = 0;
     mz_stream_write_uint8(zip->file_info_stream, 0);
 
     linkname_pos = mz_stream_tell(zip->file_info_stream);

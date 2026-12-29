@@ -244,3 +244,14 @@ TEST_F(zip_writer_mem_test, copies_comment_with_embedded_null) {
 
     check_entries(target_stream, comment);
 }
+
+TEST_F(zip_writer_mem_test, ignores_sizes_of_missing_fields) {
+    mz_zip_file file_info = {};
+
+    file_info.filename = "first.txt";
+    file_info.comment_size = UINT16_MAX;
+    file_info.extrafield_size = UINT16_MAX;
+    write_entries(target_stream, &file_info);
+
+    check_entries(target_stream, "");
+}
