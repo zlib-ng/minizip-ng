@@ -618,7 +618,6 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
     uint16_t filename_length = 0;
     uint16_t linkname_size = 0;
     uint16_t version_needed = 0;
-    int32_t comment_size = 0;
     int32_t err = MZ_OK;
     int32_t err_mem = MZ_OK;
     uint8_t zip64 = 0;
@@ -778,13 +777,8 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
         err = mz_stream_write_uint16(stream, extrafield_size);
 
     if (!local) {
-        if (file_info->comment) {
-            comment_size = (int32_t)strlen(file_info->comment);
-            if (comment_size > UINT16_MAX)
-                comment_size = UINT16_MAX;
-        }
         if (err == MZ_OK)
-            err = mz_stream_write_uint16(stream, (uint16_t)comment_size);
+            err = mz_stream_write_uint16(stream, file_info->comment ? file_info->comment_size : 0);
         if (err == MZ_OK)
             err = mz_stream_write_uint16(stream, (uint16_t)file_info->disk_number);
         if (err == MZ_OK)

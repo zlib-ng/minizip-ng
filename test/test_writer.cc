@@ -142,3 +142,105 @@ TEST(zip_writer_hash, skips_encrypted_entries) {
     mz_stream_mem_delete(&mem_stream);
 }
 #endif
+
+class zip_writer_mem_test : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        source_stream = mz_stream_mem_create();
+        target_stream = mz_stream_mem_create();
+        ASSERT_NE(source_stream, nullptr);
+        ASSERT_NE(target_stream, nullptr);
+        ASSERT_EQ(mz_stream_mem_open(source_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+        ASSERT_EQ(mz_stream_mem_open(target_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+    }
+
+    void TearDown() override {
+        mz_stream_mem_delete(&source_stream);
+        mz_stream_mem_delete(&target_stream);
+    }
+
+    /* Writes an archive with the entry described by file_info followed by a plain entry */
+    void write_entries(void *stream, mz_zip_file *file_info) {
+        const char contents[] = "contents";
+        void *writer = mz_zip_writer_create();
+        mz_zip_file last = {};
+
+        last.filename = "last.txt";
+
+        ASSERT_NE(writer, nullptr);
+        EXPECT_EQ(mz_zip_writer_open(writer, stream, 0), MZ_OK);
+        EXPECT_EQ(mz_zip_writer_add_buffer(writer, (void *)contents, sizeof(contents), file_info), MZ_OK);
+        EXPECT_EQ(mz_zip_writer_add_buffer(writer, (void *)contents, sizeof(contents), &last), MZ_OK);
+        EXPECT_EQ(mz_zip_writer_close(writer), MZ_OK);
+        mz_zip_writer_delete(&writer);
+    }
+
+    /* Checks that both entries are found and that the first one has the expected comment */
+    void check_entries(void *stream, const std::string &comment) {
+        mz_zip_file *file_info = nullptr;
+        void *reader = mz_zip_reader_create();
+
+        ASSERT_NE(reader, nullptr);
+        EXPECT_EQ(mz_zip_reader_open(reader, stream), MZ_OK);
+        EXPECT_EQ(mz_zip_reader_goto_first_entry(reader), MZ_OK);
+        EXPECT_EQ(mz_zip_reader_entry_get_info(reader, &file_info), MZ_OK);
+        if (file_info) {
+            EXPECT_STREQ(file_info->filename, "first.txt");
+            EXPECT_EQ(std::string(file_info->comment, file_info->comment_size), comment);
+        }
+        file_info = nullptr;
+        EXPECT_EQ(mz_zip_reader_goto_next_entry(reader), MZ_OK);
+        EXPECT_EQ(mz_zip_reader_entry_get_info(reader, &file_info), MZ_OK);
+        if (file_info) {
+            EXPECT_STREQ(file_info->filename, "last.txt");
+        }
+        EXPECT_EQ(mz_zip_reader_goto_next_entry(reader), MZ_END_OF_LIST);
+        mz_zip_reader_close(reader);
+        mz_zip_reader_delete(&reader);
+    }
+
+    void *source_stream = nullptr;
+    void *target_stream = nullptr;
+};
+
+TEST_F(zip_writer_mem_test, copies_comment_with_embedded_null) {
+    const std::string comment("ab\0cdef", 7);
+    const std::string placeholder(comment.size(), 'x');
+    const void *buffer = nullptr;
+    int64_t length = 0;
+    size_t pos = 0;
+    void *reader = mz_zip_reader_create();
+    void *writer = mz_zip_writer_create();
+    mz_zip_file file_info = {};
+    int32_t err = MZ_OK;
+
+    ASSERT_NE(reader, nullptr);
+    ASSERT_NE(writer, nullptr);
+
+    file_info.filename = "first.txt";
+    file_info.comment = placeholder.c_str();
+    file_info.comment_size = (uint16_t)placeholder.size();
+    write_entries(source_stream, &file_info);
+
+    mz_stream_mem_get_buffer(source_stream, &buffer);
+    mz_stream_mem_get_buffer_length(source_stream, &length);
+    std::string archive((const char *)buffer, (size_t)length);
+    pos = archive.find(placeholder);
+    ASSERT_NE(pos, std::string::npos);
+    archive.replace(pos, comment.size(), comment);
+
+    ASSERT_EQ(mz_zip_reader_open_buffer(reader, (const uint8_t *)archive.data(), (int32_t)archive.size(), 0), MZ_OK);
+    ASSERT_EQ(mz_zip_writer_open(writer, target_stream, 0), MZ_OK);
+    err = mz_zip_reader_goto_first_entry(reader);
+    while (err == MZ_OK) {
+        EXPECT_EQ(mz_zip_writer_copy_from_reader(writer, reader), MZ_OK);
+        err = mz_zip_reader_goto_next_entry(reader);
+    }
+    EXPECT_EQ(err, MZ_END_OF_LIST);
+    EXPECT_EQ(mz_zip_writer_close(writer), MZ_OK);
+    mz_zip_writer_delete(&writer);
+    mz_zip_reader_close(reader);
+    mz_zip_reader_delete(&reader);
+
+    check_entries(target_stream, comment);
+}
