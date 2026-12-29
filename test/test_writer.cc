@@ -255,3 +255,26 @@ TEST_F(zip_writer_mem_test, ignores_sizes_of_missing_fields) {
 
     check_entries(target_stream, "");
 }
+
+static int32_t get_large_disk_number(void *stream, int32_t prop, int64_t *value) {
+    MZ_UNUSED(stream);
+    if (prop != MZ_STREAM_PROP_DISK_NUMBER)
+        return MZ_EXIST_ERROR;
+    *value = UINT16_MAX;
+    return MZ_OK;
+}
+
+TEST_F(zip_writer_mem_test, declares_zip64_disk_number) {
+    mz_stream *stream = (mz_stream *)target_stream;
+    mz_stream_vtbl *mem_vtbl = stream->vtbl;
+    mz_stream_vtbl disk_vtbl = *mem_vtbl;
+    mz_zip_file file_info = {};
+
+    disk_vtbl.get_prop_int64 = get_large_disk_number;
+    stream->vtbl = &disk_vtbl;
+    file_info.filename = "first.txt";
+    write_entries(target_stream, &file_info);
+    stream->vtbl = mem_vtbl;
+
+    check_entries(target_stream, "");
+}

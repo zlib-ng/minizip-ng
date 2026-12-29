@@ -645,6 +645,8 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
         field_length_zip64 = 8 + 8;
         if ((!local) && (file_info->disk_offset >= UINT32_MAX))
             field_length_zip64 += 8;
+        if ((!local) && (file_info->disk_number >= UINT16_MAX))
+            field_length_zip64 += 4;
 
         extrafield_size += 4;
         extrafield_size += field_length_zip64;
