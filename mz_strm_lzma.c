@@ -20,13 +20,8 @@
 #define MZ_LZMA_ZIP_HEADER_SIZE   (5)
 #define MZ_LZMA_ALONE_HEADER_SIZE (MZ_LZMA_ZIP_HEADER_SIZE + 8)
 
-/* Cap decoder memory: the dictionary size in an LZMA/XZ stream is
-   attacker-controlled, so an unbounded limit lets a tiny entry force a
-   multi-gigabyte allocation. 128 MiB covers the largest standard preset
-   (xz -9 uses a 64 MiB dictionary, ~65 MiB to decode). */
-#ifndef MZ_LZMA_MEM_LIMIT
-#define MZ_LZMA_MEM_LIMIT (128 * 1024 * 1024)
-#endif
+/* Allow 7-Zip's 256 MiB Ultra dictionary plus decoder overhead. */
+#define MZ_LZMA_MEM_LIMIT (300 * 1024 * 1024)
 
 /***************************************************************************/
 
