@@ -1151,6 +1151,7 @@ typedef struct mz_zip_writer_s {
     void *mem_stream;
     void *file_extra_stream;
     mz_zip_file file_info;
+    uint64_t entry_seq;
     void *overwrite_userdata;
     mz_zip_writer_overwrite_cb overwrite_cb;
     void *password_userdata;
@@ -1436,6 +1437,11 @@ int32_t mz_zip_writer_close(void *handle) {
         mz_stream_mem_delete(&writer->mem_stream);
     }
 
+#ifdef HAVE_CRYPT_BACKEND
+    /* Release the hash of an entry still open at close. */
+    mz_crypt_sha_delete(&writer->hash);
+#endif
+
     free(writer->path);
     writer->path = NULL;
 
@@ -1449,10 +1455,19 @@ int32_t mz_zip_writer_entry_open(void *handle, mz_zip_file *file_info) {
     int32_t err = MZ_OK;
     const char *password = NULL;
     char password_buf[120];
+    mz_zip_file saved_file_info;
+    uint64_t entry_seq;
+#ifdef HAVE_CRYPT_BACKEND
+    void *hash = NULL;
+    uint16_t hash_algorithm = MZ_HASH_SHA256;
+#endif
 
-    if (!writer)
+    if (!writer || !file_info)
         return MZ_PARAM_ERROR;
-    /* Copy file info to access data upon close */
+    /* Copy file info to access data upon close. Save the active entry's
+       info first so a rejected open can restore it below. */
+    memcpy(&saved_file_info, &writer->file_info, sizeof(mz_zip_file));
+    entry_seq = writer->entry_seq;
     memcpy(&writer->file_info, file_info, sizeof(mz_zip_file));
 
     if (writer->entry_cb)
@@ -1467,20 +1482,26 @@ int32_t mz_zip_writer_entry_open(void *handle, mz_zip_file *file_info) {
     }
 
 #ifdef HAVE_CRYPT_BACKEND
-    /* Extra fields aren't encrypted, so a digest of an encrypted entry would reveal its contents */
-    if (!password && mz_zip_attrib_is_dir(writer->file_info.external_fa, writer->file_info.version_madeby) != MZ_OK) {
-        /* Start calculating hash */
-        writer->hash = mz_crypt_sha_create();
-        writer->hash_algorithm = MZ_HASH_SHA256;
-        if (!writer->hash)
-            return MZ_MEM_ERROR;
-        err = mz_crypt_sha_set_algorithm(writer->hash, writer->hash_algorithm);
-        if (err != MZ_OK) {
-            writer->hash_algorithm = MZ_HASH_SHA1;
-            err = mz_crypt_sha_set_algorithm(writer->hash, writer->hash_algorithm);
+    /* Extra fields aren't encrypted, so a digest of an encrypted entry would reveal its contents.
+       Raw writes pass compressed bytes through, so a digest of them would not
+       match the decompressed data the reader checks; a copied entry keeps the
+       digest already in its extra field instead. Build the new entry's hash in
+       a local so a failed open leaves the active entry's hash untouched. It is
+       installed only on success. */
+    if (!password && !writer->raw &&
+        mz_zip_attrib_is_dir(writer->file_info.external_fa, writer->file_info.version_madeby) != MZ_OK) {
+        hash = mz_crypt_sha_create();
+        if (!hash) {
+            err = MZ_MEM_ERROR;
+        } else {
+            err = mz_crypt_sha_set_algorithm(hash, hash_algorithm);
+            if (err != MZ_OK) {
+                hash_algorithm = MZ_HASH_SHA1;
+                err = mz_crypt_sha_set_algorithm(hash, hash_algorithm);
+            }
+            if (err == MZ_OK)
+                err = mz_crypt_sha_begin(hash);
         }
-
-        mz_crypt_sha_begin(writer->hash);
     }
 #endif
 
@@ -1489,6 +1510,30 @@ int32_t mz_zip_writer_entry_open(void *handle, mz_zip_file *file_info) {
         err = mz_zip_entry_write_open(writer->zip_handle, &writer->file_info, writer->compress_level, writer->raw,
                                       password);
     }
+    if (err == MZ_OK)
+        writer->entry_seq += 1;
+
+#ifdef HAVE_CRYPT_BACKEND
+    if (err == MZ_OK) {
+        /* Opening this entry closed the previous one, so replace its hash
+           with the new entry's hash (NULL for a directory or encrypted entry). */
+        mz_crypt_sha_delete(&writer->hash);
+        writer->hash = hash;
+        writer->hash_algorithm = hash_algorithm;
+    } else {
+        mz_crypt_sha_delete(&hash);
+        /* If the failed open already closed the previous entry, its hash
+           no longer describes an open entry and must not carry over. */
+        if (mz_zip_entry_is_open(writer->zip_handle) != MZ_OK)
+            mz_crypt_sha_delete(&writer->hash);
+    }
+#endif
+
+    /* A rejected open leaves the active entry open. Restore its info so
+       closing it does not use the rejected entry's metadata. Skip the
+       restore if a callback opened another entry in the meantime. */
+    if (err != MZ_OK && writer->entry_seq == entry_seq && mz_zip_entry_is_open(writer->zip_handle) == MZ_OK)
+        memcpy(&writer->file_info, &saved_file_info, sizeof(mz_zip_file));
 
     return err;
 }
