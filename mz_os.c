@@ -142,13 +142,20 @@ int32_t mz_path_compare_wc(const char *path, const char *wildcard, uint8_t ignor
     return MZ_OK;
 }
 
-int32_t mz_path_resolve(const char *path, char *output, int32_t max_output) {
+static int32_t mz_path_resolve_internal(const char *path, char *output, int32_t max_output, int32_t reject_escape) {
     const char *source = path;
     const char *check = output;
     char *target = output;
 
     if (max_output <= 0)
         return MZ_PARAM_ERROR;
+
+    if (mz_os_is_dir_separator(path[0]))
+        reject_escape = 0;
+#if defined(_WIN32)
+    if (isalpha((unsigned char)path[0]) && path[1] == ':' && mz_os_is_dir_separator(path[2]))
+        reject_escape = 0;
+#endif
 
     while (*source != 0 && max_output > 1) {
         check = source;
@@ -197,6 +204,9 @@ int32_t mz_path_resolve(const char *path, char *output, int32_t max_output) {
                                 target -= 1;
                                 max_output += 1;
                             } while (target > output);
+                        } else if (reject_escape) {
+                            /* No component remains to absorb this parent traversal. */
+                            return MZ_EXIST_ERROR;
                         }
 
                         if ((target == output) && *source != 0)
@@ -224,6 +234,10 @@ int32_t mz_path_resolve(const char *path, char *output, int32_t max_output) {
         return MZ_INTERNAL_ERROR;
 
     return MZ_OK;
+}
+
+int32_t mz_path_resolve(const char *path, char *output, int32_t max_output) {
+    return mz_path_resolve_internal(path, output, max_output, 0);
 }
 
 int32_t mz_path_remove_filename(char *path) {
@@ -345,9 +359,14 @@ int32_t mz_path_is_symlink_target_safe(const char *link_path, const char *target
     }
     strncat(combined, target, max_path - strlen(combined) - 1);
 
-    /* Resolve the combined path to eliminate .. */
-    if (mz_path_resolve(combined, resolved, (int32_t)max_path) != MZ_OK) {
+    /* Resolve the combined path and reject relative targets that climb above the current directory. */
+    if (mz_path_resolve_internal(combined, resolved, (int32_t)max_path, 1) != MZ_OK) {
         err = MZ_EXIST_ERROR;
+        goto target_cleanup;
+    }
+
+    /* A relative path with no excess parent traversal stays within the current directory. */
+    if (base_len == 1 && base_path[0] == '.' && !mz_os_is_dir_separator(combined[0])) {
         goto target_cleanup;
     }
 
@@ -362,6 +381,33 @@ target_cleanup:
 
     return err;
 }
+
+#if !defined(_WIN32)
+static int32_t mz_path_check_symlink_chain(const char *path, const char *base_path) {
+    char *resolved = realpath(path, NULL);
+    char *resolved_base = realpath(base_path, NULL);
+    size_t base_len = 0;
+    int32_t err = MZ_OK;
+
+    if (!resolved || !resolved_base) {
+        err = MZ_EXIST_ERROR;
+        goto chain_cleanup;
+    }
+
+    base_len = strlen(resolved_base);
+
+    /* Only the filesystem root already ends in a separator. */
+    if (strncmp(resolved, resolved_base, base_len) != 0)
+        err = MZ_EXIST_ERROR;
+    else if (base_len > 1 && resolved[base_len] != 0 && resolved[base_len] != '/')
+        err = MZ_EXIST_ERROR;
+
+chain_cleanup:
+    free(resolved);
+    free(resolved_base);
+    return err;
+}
+#endif
 
 int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path) {
     char *check_path = NULL;
@@ -415,6 +461,12 @@ int32_t mz_dir_has_unsafe_symlink(const char *path, const char *base_path) {
             if (cmp_len == base_len || mz_os_is_dir_separator(base_path[cmp_len]))
                 continue;
         }
+
+#if !defined(_WIN32)
+        err = mz_path_check_symlink_chain(check_path, base_path);
+        if (err != MZ_OK)
+            break;
+#endif
 
         /* Allocate symlink target buffer on first use */
         if (!symlink_target) {
