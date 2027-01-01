@@ -157,6 +157,42 @@ TEST(stream, zlib) {
     return test_compress("zlib", mz_stream_zlib_create);
 }
 #endif
+
+#ifdef HAVE_ZLIB
+TEST(stream, zlib_reopen) {
+    char input[5000];
+    int64_t total_out = 0;
+    void *mem_stream = mz_stream_mem_create();
+    void *zlib_stream = mz_stream_zlib_create();
+    ASSERT_NE(mem_stream, nullptr);
+    ASSERT_NE(zlib_stream, nullptr);
+    memset(input, 'A', sizeof(input));
+
+    mz_stream_set_base(zlib_stream, mem_stream);
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_stream_open(zlib_stream, NULL, MZ_OPEN_MODE_WRITE), MZ_OK);
+    EXPECT_EQ(mz_stream_write(zlib_stream, input, sizeof(input)), (int32_t)sizeof(input));
+    ASSERT_EQ(mz_stream_close(zlib_stream), MZ_OK);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+
+    mem_stream = mz_stream_mem_create();
+    ASSERT_NE(mem_stream, nullptr);
+    mz_stream_set_base(zlib_stream, mem_stream);
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_stream_open(zlib_stream, NULL, MZ_OPEN_MODE_WRITE), MZ_OK);
+    EXPECT_EQ(mz_stream_write(zlib_stream, "hello", 5), 5);
+    ASSERT_EQ(mz_stream_close(zlib_stream), MZ_OK);
+
+    ASSERT_EQ(mz_stream_get_prop_int64(zlib_stream, MZ_STREAM_PROP_TOTAL_OUT, &total_out), MZ_OK);
+    EXPECT_EQ(mz_stream_tell(mem_stream), total_out);
+
+    mz_stream_delete(&zlib_stream);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
+#endif
+
 #ifdef HAVE_ZSTD
 TEST(stream, zstd) {
     return test_compress("zstd", mz_stream_zstd_create);

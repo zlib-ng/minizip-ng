@@ -76,6 +76,7 @@ int32_t mz_stream_zlib_open(void *stream, const char *path, int32_t mode) {
 
     zlib->total_in = 0;
     zlib->total_out = 0;
+    zlib->buffer_len = 0;
 
     if (mode & MZ_OPEN_MODE_WRITE) {
 #ifdef MZ_ZIP_NO_COMPRESSION
