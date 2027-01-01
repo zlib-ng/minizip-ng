@@ -618,7 +618,6 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
     uint16_t filename_length = 0;
     uint16_t linkname_size = 0;
     uint16_t version_needed = 0;
-    int32_t comment_size = 0;
     int32_t err = MZ_OK;
     int32_t err_mem = MZ_OK;
     uint8_t zip64 = 0;
@@ -646,6 +645,8 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
         field_length_zip64 = 8 + 8;
         if ((!local) && (file_info->disk_offset >= UINT32_MAX))
             field_length_zip64 += 8;
+        if ((!local) && (file_info->disk_number >= UINT16_MAX))
+            field_length_zip64 += 4;
 
         extrafield_size += 4;
         extrafield_size += field_length_zip64;
@@ -778,13 +779,8 @@ static int32_t mz_zip_entry_write_header(void *stream, uint8_t local, mz_zip_fil
         err = mz_stream_write_uint16(stream, extrafield_size);
 
     if (!local) {
-        if (file_info->comment) {
-            comment_size = (int32_t)strlen(file_info->comment);
-            if (comment_size > UINT16_MAX)
-                comment_size = UINT16_MAX;
-        }
         if (err == MZ_OK)
-            err = mz_stream_write_uint16(stream, (uint16_t)comment_size);
+            err = mz_stream_write_uint16(stream, file_info->comment ? file_info->comment_size : 0);
         if (err == MZ_OK)
             err = mz_stream_write_uint16(stream, (uint16_t)file_info->disk_number);
         if (err == MZ_OK)
@@ -2023,11 +2019,15 @@ int32_t mz_zip_entry_write_open(void *handle, const mz_zip_file *file_info, int1
     extrafield_pos = mz_stream_tell(zip->file_info_stream);
     if (file_info->extrafield)
         mz_stream_write(zip->file_info_stream, file_info->extrafield, file_info->extrafield_size);
+    else
+        zip->file_info.extrafield_size = 0;
     mz_stream_write_uint8(zip->file_info_stream, 0);
 
     comment_pos = mz_stream_tell(zip->file_info_stream);
     if (file_info->comment)
         mz_stream_write(zip->file_info_stream, file_info->comment, file_info->comment_size);
+    else
+        zip->file_info.comment_size = 0;
     mz_stream_write_uint8(zip->file_info_stream, 0);
 
     linkname_pos = mz_stream_tell(zip->file_info_stream);
