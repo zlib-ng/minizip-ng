@@ -44,6 +44,8 @@ These rules apply to comments, documentation, commit messages, and pull request 
 
 ## Pull Requests
 
+* Before writing a fix, search the open and merged pull requests for the same bug and the files it touches.
+* Comment on the existing pull request instead of opening a duplicate.
 * Use conventional commit style for the title, the same as commits.
 * State how you are using the project and how the problem was encountered, provide sources.
 * Prove who you are.
