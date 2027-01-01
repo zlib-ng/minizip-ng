@@ -306,12 +306,30 @@ int unzOpenCurrentFile2(unzFile file, int *method, int *level, int raw) {
 
 int unzReadCurrentFile(unzFile file, void *buf, uint32_t len) {
     mz_unzip_compat *compat = (mz_unzip_compat *)file;
+    mz_zip_file *file_info = NULL;
     int32_t err = MZ_OK;
     if (!compat || len >= INT32_MAX)
         return UNZ_PARAMERROR;
+    err = mz_zip_entry_get_info(compat->handle, &file_info);
+    if (err != MZ_OK)
+        return err;
+    /* A stored entry can be seeked, which moves the base stream without
+       moving the entry stream counters that bound reads at the compressed
+       size, so clamp reads to the bytes remaining after the seek position.
+       Encrypted entries cannot be seeked and are left to the entry stream,
+       so a failed AES authentication still surfaces from the final read
+       instead of being hidden behind an early end-of-file return. */
+    if (file_info->compression_method == MZ_COMPRESS_METHOD_STORE &&
+        (file_info->flag & MZ_ZIP_FLAG_ENCRYPTED) == 0) {
+        int64_t remaining = file_info->compressed_size - compat->total_out;
+        if (remaining <= 0)
+            return 0;
+        if ((int64_t)len > remaining)
+            len = (uint32_t)remaining;
+    }
     err = mz_zip_entry_read(compat->handle, buf, (int32_t)len);
     if (err > 0)
-        compat->total_out += (uint32_t)err;
+        compat->total_out += err;
     return err;
 }
 
@@ -692,26 +710,78 @@ int unzSeek64(unzFile file, int64_t offset, int origin) {
     err = mz_zip_entry_get_info(compat->handle, &file_info);
     if (err != MZ_OK)
         return err;
+    if (mz_zip_entry_is_open(compat->handle) != MZ_OK)
+        return UNZ_PARAMERROR;
     if (file_info->compression_method != MZ_COMPRESS_METHOD_STORE)
         return UNZ_ERRNO;
+    /* The crypt stream does not move with the base stream, so seeking a
+       decrypted entry would return garbage. Reject it instead. */
+    if (file_info->flag & MZ_ZIP_FLAG_ENCRYPTED)
+        return UNZ_ERRNO;
 
-    if (origin == SEEK_SET)
+    if (origin == SEEK_SET) {
         position = offset;
-    else if (origin == SEEK_CUR)
+    } else if (origin == SEEK_CUR) {
+        if ((offset > 0 && compat->total_out > INT64_MAX - offset) ||
+            (offset < 0 && compat->total_out < INT64_MIN - offset))
+            return UNZ_PARAMERROR;
         position = compat->total_out + offset;
-    else if (origin == SEEK_END)
-        position = (int64_t)file_info->compressed_size + offset;
-    else
+    } else if (origin == SEEK_END) {
+        if ((offset > 0 && file_info->compressed_size > INT64_MAX - offset) ||
+            (offset < 0 && file_info->compressed_size < INT64_MIN - offset))
+            return UNZ_PARAMERROR;
+        position = file_info->compressed_size + offset;
+    } else {
         return UNZ_PARAMERROR;
+    }
 
-    if (position > (int64_t)file_info->compressed_size)
+    /* A negative position would read the bytes before the entry data, and a
+       position past the end would read into whatever follows the entry. */
+    if (position < 0 || position > file_info->compressed_size)
         return UNZ_PARAMERROR;
+    if (position == compat->total_out)
+        return MZ_OK;
 
+    if (position > compat->total_out) {
+        if (compat->entry_pos > INT64_MAX - position)
+            return UNZ_PARAMERROR;
+        err = mz_zip_get_stream(compat->handle, &stream);
+        if (err == MZ_OK)
+            err = mz_stream_seek(stream, compat->entry_pos + position, MZ_SEEK_SET);
+        if (err == MZ_OK)
+            compat->total_out = position;
+        return err;
+    }
+
+    /* Seeking backwards cannot just move the base stream: the entry stream
+       counters still bound reads at the compressed size counted from the
+       start of the entry, so the reread would come up short. Reopen the
+       entry and skip forward to the position instead, which also keeps the
+       running CRC covering exactly the bytes up to the position. The close
+       result is discarded because this pass is being abandoned; a full
+       reread after the seek is verified again on close. */
+    mz_zip_entry_close(compat->handle);
+    err = mz_zip_entry_read_open(compat->handle, 0, NULL);
+    if (err != MZ_OK) {
+        compat->total_out = 0;
+        return err;
+    }
     err = mz_zip_get_stream(compat->handle, &stream);
     if (err == MZ_OK)
-        err = mz_stream_seek(stream, compat->entry_pos + position, MZ_SEEK_SET);
-    if (err == MZ_OK)
-        compat->total_out = position;
+        compat->entry_pos = mz_stream_tell(stream);
+
+    compat->total_out = 0;
+    while (err == MZ_OK && compat->total_out < position) {
+        uint8_t buffer[512];
+        int64_t remaining = position - compat->total_out;
+        int32_t read = mz_zip_entry_read(compat->handle, buffer,
+                                         (int32_t)(remaining < (int64_t)sizeof(buffer) ? remaining
+                                                                                       : (int64_t)sizeof(buffer)));
+        if (read <= 0)
+            err = (read < 0) ? read : MZ_READ_ERROR;
+        else
+            compat->total_out += read;
+    }
     return err;
 }
 

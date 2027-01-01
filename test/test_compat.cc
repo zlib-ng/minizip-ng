@@ -283,6 +283,107 @@ void fill_ioapi64_filefunc(zlib_filefunc64_def *pzlib_filefunc_def) {
     pzlib_filefunc_def->opaque = NULL;
 }
 
+TEST_F(compat_test, unzip_seek_rejects_out_of_bounds_position) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-seek.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-seek.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzSeek64(unzip, -5, SEEK_SET), UNZ_PARAMERROR);
+    EXPECT_EQ(unzSeek64(unzip, -100, SEEK_END), UNZ_PARAMERROR);
+    EXPECT_EQ(unzSeek64(unzip, 6, SEEK_SET), UNZ_PARAMERROR);
+    EXPECT_EQ(unztell64(unzip), 0u);
+    EXPECT_EQ(unzSeek64(unzip, 3, SEEK_SET), UNZ_OK);
+    EXPECT_EQ(unzSeek64(unzip, -4, SEEK_CUR), UNZ_PARAMERROR);
+    EXPECT_EQ(unztell64(unzip), 3u);
+    /* Reading after the seek stops at the end of the entry. */
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 2);
+    EXPECT_EQ(memcmp(buffer, "lo", 2), 0);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-seek.zip");
+}
+
+TEST_F(compat_test, unzip_seek_back_rereads_stored_entry) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-seek-back.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0), ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-seek-back.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFile(unzip), UNZ_OK);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, 3), 3);
+    EXPECT_EQ(memcmp(buffer, "hel", 3), 0);
+    EXPECT_EQ(unzSeek64(unzip, 0, SEEK_SET), UNZ_OK);
+    memset(buffer, 0, sizeof(buffer));
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 5);
+    EXPECT_EQ(memcmp(buffer, "hello", 5), 0);
+    EXPECT_EQ(unzSeek64(unzip, 1, SEEK_SET), UNZ_OK);
+    memset(buffer, 0, sizeof(buffer));
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 4);
+    EXPECT_EQ(memcmp(buffer, "ello", 4), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-seek-back.zip");
+}
+
+#if defined(HAVE_PKCRYPT) || defined(HAVE_WZAES)
+TEST_F(compat_test, unzip_seek_rejects_encrypted_entry) {
+    zipFile zip;
+    unzFile unzip;
+    zip_fileinfo file_info;
+    char buffer[16] = {0};
+
+    memset(&file_info, 0, sizeof(file_info));
+    zip = zipOpen64("compat-seek-encrypted.zip", APPEND_STATUS_CREATE);
+    ASSERT_NE(zip, nullptr);
+    ASSERT_EQ(zipOpenNewFileInZip3(zip, "stored.txt", &file_info, NULL, 0, NULL, 0, NULL, 0, 0, 0, -MAX_WBITS, 8, 0,
+                                   "password", 0),
+              ZIP_OK);
+    ASSERT_EQ(zipWriteInFileInZip(zip, "hello", 5), ZIP_OK);
+    ASSERT_EQ(zipCloseFileInZip(zip), ZIP_OK);
+    ASSERT_EQ(zipClose(zip, NULL), ZIP_OK);
+
+    unzip = unzOpen("compat-seek-encrypted.zip");
+    ASSERT_NE(unzip, nullptr);
+    ASSERT_EQ(unzGoToFirstFile(unzip), UNZ_OK);
+    ASSERT_EQ(unzOpenCurrentFilePassword(unzip, "password"), UNZ_OK);
+    /* The crypt stream cannot move with the base stream, so any seek in a
+       decrypted entry is rejected and the sequential read is untouched. */
+    EXPECT_EQ(unzSeek64(unzip, 0, SEEK_SET), UNZ_ERRNO);
+    EXPECT_EQ(unzSeek64(unzip, 2, SEEK_SET), UNZ_ERRNO);
+    EXPECT_EQ(unztell64(unzip), 0u);
+    EXPECT_EQ(unzReadCurrentFile(unzip, buffer, sizeof(buffer)), 5);
+    EXPECT_EQ(memcmp(buffer, "hello", 5), 0);
+    EXPECT_EQ(unzCloseCurrentFile(unzip), UNZ_OK);
+    unzClose(unzip);
+    remove("compat-seek-encrypted.zip");
+}
+#endif
+
 TEST_F(compat_test, unzip) {
     unzFile unzip;
 
