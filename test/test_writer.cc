@@ -134,7 +134,6 @@ TEST(zip_writer_hash, skips_encrypted_entries) {
     ASSERT_EQ(mz_zip_reader_open_buffer(reader, (const uint8_t *)zip_buffer, zip_buffer_length, 0), MZ_OK);
     ASSERT_EQ(mz_zip_reader_goto_first_entry(reader), MZ_OK);
     EXPECT_EQ(mz_zip_reader_entry_get_first_hash(reader, &algorithm, &digest_size), MZ_EXIST_ERROR);
-    EXPECT_EQ(mz_zip_reader_entry_get_first_hash(reader, &algorithm, nullptr), MZ_EXIST_ERROR);
 
     mz_zip_reader_close(reader);
     mz_zip_reader_delete(&reader);

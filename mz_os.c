@@ -448,8 +448,6 @@ int32_t mz_dir_make(const char *path) {
     char *match = NULL;
     char hold = 0;
 
-    if (!path)
-        return MZ_PARAM_ERROR;
     if (!*path)
         return MZ_OK;
 
@@ -458,12 +456,6 @@ int32_t mz_dir_make(const char *path) {
         return MZ_MEM_ERROR;
 
     mz_path_remove_slash(current_dir);
-
-    /* A path of only separators names the root directory, which exists. */
-    if (!*current_dir) {
-        free(current_dir);
-        return MZ_OK;
-    }
 
     err = mz_os_make_dir(current_dir);
     if (err != MZ_OK) {

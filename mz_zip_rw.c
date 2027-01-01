@@ -216,18 +216,10 @@ int32_t mz_zip_reader_close(void *handle) {
 
     if (!reader)
         return MZ_PARAM_ERROR;
-#ifdef HAVE_CRYPT_BACKEND
-    /* Release the entry hash even when the entry was never closed, for
-       example when extraction stops on a read or write error. */
-    mz_crypt_sha_delete(&reader->hash);
-#endif
     if (reader->zip_handle) {
         err = mz_zip_close(reader->zip_handle);
         mz_zip_delete(&reader->zip_handle);
     }
-    /* file_info pointed into the zip handle; drop it so the entry hash
-       helpers reject a closed reader instead of reading freed memory. */
-    reader->file_info = NULL;
 
     if (reader->split_stream) {
         mz_stream_split_close(reader->split_stream);
@@ -442,12 +434,6 @@ int32_t mz_zip_reader_entry_open(void *handle) {
         password = password_buf;
     }
 
-#ifdef HAVE_CRYPT_BACKEND
-    /* Release any hash context left over from a previous entry (e.g. closed
-       through the low-level zip handle, skipping entry_close) even when the
-       new entry has no hash record of its own. */
-    mz_crypt_sha_delete(&reader->hash);
-#endif
     err = mz_zip_entry_read_open(reader->zip_handle, reader->raw, password);
 #ifdef HAVE_CRYPT_BACKEND
     if (err != MZ_OK)
@@ -466,7 +452,6 @@ int32_t mz_zip_reader_entry_open(void *handle) {
             err = MZ_FORMAT_ERROR;
 
         if (err == MZ_OK) {
-            mz_crypt_sha_delete(&reader->hash);
             reader->hash = mz_crypt_sha_create();
             if (!reader->hash)
                 err = MZ_MEM_ERROR;
@@ -544,7 +529,7 @@ int32_t mz_zip_reader_entry_get_hash(void *handle, uint16_t algorithm, uint8_t *
     uint16_t cur_algorithm = 0;
     uint16_t cur_digest_size = 0;
 
-    if (!reader || !reader->file_info || !digest || digest_size < 0)
+    if (!reader)
         return MZ_PARAM_ERROR;
     file_extra_stream = mz_stream_mem_create();
     if (!file_extra_stream)
@@ -584,7 +569,7 @@ int32_t mz_zip_reader_entry_get_first_hash(void *handle, uint16_t *algorithm, ui
     uint16_t cur_algorithm = 0;
     uint16_t cur_digest_size = 0;
 
-    if (!reader || !reader->file_info || !algorithm)
+    if (!reader || !algorithm)
         return MZ_PARAM_ERROR;
 
     file_extra_stream = mz_stream_mem_create();
@@ -887,8 +872,6 @@ int32_t mz_zip_reader_entry_save_buffer(void *handle, void *buf, int32_t len) {
         return MZ_PARAM_ERROR;
     if (len != (int32_t)reader->file_info->uncompressed_size)
         return MZ_BUF_ERROR;
-    if (!buf && len > 0)
-        return MZ_PARAM_ERROR;
 
     /* Create a memory stream backed by our buffer and save to it */
     mem_stream = mz_stream_mem_create();
