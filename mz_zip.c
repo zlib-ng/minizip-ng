@@ -2846,13 +2846,49 @@ uint32_t mz_zip_tm_to_dosdate(const struct tm *ptm) {
         (((uint32_t)fixed_tm.tm_sec / 2) + (32 * (uint32_t)fixed_tm.tm_min) + (2048 * (uint32_t)fixed_tm.tm_hour));
 }
 
+/* 100-nanosecond intervals between the NTFS epoch (1601-01-01) and the Unix epoch (1970-01-01) */
+#define MZ_ZIP_NTFS_EPOCH_OFFSET 116444736000000000ULL
+#define MZ_ZIP_NTFS_TICKS_PER_SECOND 10000000ULL
+
 int32_t mz_zip_ntfs_to_unix_time(uint64_t ntfs_time, time_t *unix_time) {
-    *unix_time = (time_t)((ntfs_time - 116444736000000000LL) / 10000000);
+    int64_t seconds;
+
+    if (!unix_time)
+        return MZ_PARAM_ERROR;
+
+    /* Subtract in the direction that cannot underflow: NTFS times before
+       1970 (including 0, for 1601) must yield negative Unix times, not wrap
+       around to a date tens of thousands of years in the future. */
+    if (ntfs_time >= MZ_ZIP_NTFS_EPOCH_OFFSET)
+        seconds = (int64_t)((ntfs_time - MZ_ZIP_NTFS_EPOCH_OFFSET) / MZ_ZIP_NTFS_TICKS_PER_SECOND);
+    else
+        seconds = -(int64_t)((MZ_ZIP_NTFS_EPOCH_OFFSET - ntfs_time) / MZ_ZIP_NTFS_TICKS_PER_SECOND);
+
+    if ((int64_t)(time_t)seconds != seconds) {
+        *unix_time = 0;
+        return MZ_FORMAT_ERROR;
+    }
+
+    *unix_time = (time_t)seconds;
     return MZ_OK;
 }
 
 int32_t mz_zip_unix_to_ntfs_time(time_t unix_time, uint64_t *ntfs_time) {
-    *ntfs_time = ((uint64_t)unix_time * 10000000) + 116444736000000000LL;
+    if (!ntfs_time)
+        return MZ_PARAM_ERROR;
+
+    /* Reject times before the NTFS epoch and times whose tick count would
+       overflow uint64_t instead of silently wrapping. */
+    if ((int64_t)unix_time < -(int64_t)(MZ_ZIP_NTFS_EPOCH_OFFSET / MZ_ZIP_NTFS_TICKS_PER_SECOND) ||
+        (unix_time >= 0 && (uint64_t)unix_time > (UINT64_MAX - MZ_ZIP_NTFS_EPOCH_OFFSET) / MZ_ZIP_NTFS_TICKS_PER_SECOND)) {
+        *ntfs_time = 0;
+        return MZ_PARAM_ERROR;
+    }
+
+    if (unix_time >= 0)
+        *ntfs_time = MZ_ZIP_NTFS_EPOCH_OFFSET + (uint64_t)unix_time * MZ_ZIP_NTFS_TICKS_PER_SECOND;
+    else
+        *ntfs_time = MZ_ZIP_NTFS_EPOCH_OFFSET - (uint64_t)(-(int64_t)unix_time) * MZ_ZIP_NTFS_TICKS_PER_SECOND;
     return MZ_OK;
 }
 
