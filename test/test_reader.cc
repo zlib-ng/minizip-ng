@@ -40,6 +40,45 @@ TEST(zip_reader, rejects_out_of_bounds_eocd_offset) {
     mz_zip_reader_delete(&reader);
 }
 
+#ifdef HAVE_ZLIB
+TEST(zip_entry, rejects_stream_that_ends_early) {
+    /* A final stored block holding "data", then two bytes the decompressor never reads */
+    const uint8_t deflated[] = {0x01, 0x04, 0x00, 0xfb, 0xff, 'd', 'a', 't', 'a', 0x00, 0x00};
+    mz_zip_file file_info = {};
+    void *mem_stream = mz_stream_mem_create();
+    void *zip = mz_zip_create();
+    char buf[8] = {};
+
+    file_info.filename = "entry.txt";
+    file_info.compression_method = MZ_COMPRESS_METHOD_DEFLATE;
+
+    ASSERT_EQ(mz_stream_mem_open(mem_stream, nullptr, MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_WRITE | MZ_OPEN_MODE_CREATE), MZ_OK);
+    ASSERT_EQ(mz_zip_entry_write_open(zip, &file_info, MZ_COMPRESS_LEVEL_DEFAULT, 1, nullptr), MZ_OK);
+    ASSERT_EQ(mz_zip_entry_write(zip, deflated, sizeof(deflated)), (int32_t)sizeof(deflated));
+    ASSERT_EQ(mz_zip_entry_write_close(zip, 0x12345678, sizeof(deflated), sizeof(buf)), MZ_OK);
+    ASSERT_EQ(mz_zip_close(zip), MZ_OK);
+
+    ASSERT_EQ(mz_zip_open(zip, mem_stream, MZ_OPEN_MODE_READ), MZ_OK);
+    ASSERT_EQ(mz_zip_goto_first_entry(zip), MZ_OK);
+
+    /* A partial read isn't verified */
+    ASSERT_EQ(mz_zip_entry_read_open(zip, 0, nullptr), MZ_OK);
+    EXPECT_EQ(mz_zip_entry_read(zip, buf, 2), 2);
+    EXPECT_EQ(mz_zip_entry_close(zip), MZ_OK);
+
+    ASSERT_EQ(mz_zip_entry_read_open(zip, 0, nullptr), MZ_OK);
+    EXPECT_EQ(mz_zip_entry_read(zip, buf, sizeof(buf)), 4);
+    EXPECT_EQ(mz_zip_entry_read(zip, buf, sizeof(buf)), 0);
+    EXPECT_EQ(mz_zip_entry_close(zip), MZ_CRC_ERROR);
+
+    mz_zip_close(zip);
+    mz_zip_delete(&zip);
+    mz_stream_mem_close(mem_stream);
+    mz_stream_mem_delete(&mem_stream);
+}
+#endif
+
 #ifdef HAVE_CRYPT_BACKEND
 TEST(zip_reader_hash, rejects_oversized_digest) {
     const uint8_t hash_extrafield[] = {

@@ -111,6 +111,7 @@ typedef struct mz_zip_s {
     uint8_t entry_scanned; /* entry header information read ok */
     uint8_t entry_opened;  /* entry is open for read/write */
     uint8_t entry_raw;     /* entry opened with raw mode */
+    uint8_t entry_eof;     /* entry has been read to its end */
     uint32_t entry_crc32;  /* entry crc32  */
 
     uint64_t number_entry;
@@ -1924,6 +1925,7 @@ static int32_t mz_zip_entry_open_int(void *handle, uint8_t raw, int16_t compress
 
     if (err == MZ_OK) {
         zip->entry_opened = 1;
+        zip->entry_eof = 0;
         zip->entry_crc32 = 0;
     } else {
         mz_zip_entry_close_int(zip);
@@ -2115,6 +2117,8 @@ int32_t mz_zip_entry_read(void *handle, void *buf, int32_t len) {
     /* Read entire entry even if uncompressed_size = 0, otherwise */
     /* aes encryption validation will fail if compressed_size > 0 */
     read = mz_stream_read(zip->compress_stream, buf, len);
+    if (read == 0)
+        zip->entry_eof = 1;
     if (read > 0)
         zip->entry_crc32 = mz_crypt_crc32_update(zip->entry_crc32, buf, read);
     else if ((read == 0) && (zip->file_info.flag & MZ_ZIP_FLAG_ENCRYPTED) &&
@@ -2196,7 +2200,8 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
 
     /* If entire entry was not read verification will fail */
     if ((err == MZ_OK) && (!zip->entry_raw) &&
-        ((total_in == zip->file_info.compressed_size) || (total_out == zip->file_info.uncompressed_size))) {
+        ((zip->entry_eof) || (total_in == zip->file_info.compressed_size) ||
+         (total_out == zip->file_info.uncompressed_size))) {
 #ifdef HAVE_WZAES
         /* AES zip version AE-1 will expect a valid crc as well */
         if (zip->file_info.aes_version <= 0x0001)
