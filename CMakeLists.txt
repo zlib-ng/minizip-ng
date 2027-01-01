@@ -1052,7 +1052,7 @@ if(MZ_BUILD_FUZZ_TESTS)
     macro(configure_fuzz_test target)
         add_executable(${target} "test/fuzz/${target}.c" ${FUZZER_SRC})
         set_target_properties(${target} PROPERTIES LINKER_LANGUAGE CXX)
-        target_compile_definitions(${target} PRIVATE ${STDLIB_DEF})
+        target_compile_definitions(${target} PRIVATE ${STDLIB_DEF} ${MINIZIP_DEF})
         target_link_libraries(${target} ${MINIZIP_TARGET})
 
         if(FUZZING_ENGINE_FOUND)
@@ -1062,6 +1062,7 @@ if(MZ_BUILD_FUZZ_TESTS)
 
     configure_fuzz_test(zip_fuzzer)
     configure_fuzz_test(unzip_fuzzer)
+    configure_fuzz_test(zip_rw_reader_fuzzer)
 
     if(NOT SKIP_INSTALL_BINARIES AND NOT SKIP_INSTALL_ALL)
         install(TARGETS zip_fuzzer RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
