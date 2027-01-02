@@ -216,6 +216,11 @@ int32_t mz_zip_reader_close(void *handle) {
 
     if (!reader)
         return MZ_PARAM_ERROR;
+#ifdef HAVE_CRYPT_BACKEND
+    /* Release the entry hash even when the entry was never closed, for
+       example when extraction stops on a read or write error. */
+    mz_crypt_sha_delete(&reader->hash);
+#endif
     if (reader->zip_handle) {
         err = mz_zip_close(reader->zip_handle);
         mz_zip_delete(&reader->zip_handle);
