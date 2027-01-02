@@ -20,6 +20,9 @@
 #define MZ_LZMA_ZIP_HEADER_SIZE   (5)
 #define MZ_LZMA_ALONE_HEADER_SIZE (MZ_LZMA_ZIP_HEADER_SIZE + 8)
 
+/* Allow 7-Zip's 256 MiB Ultra dictionary plus decoder overhead. */
+#define MZ_LZMA_MEM_LIMIT (257 * 1024 * 1024)
+
 /***************************************************************************/
 
 static mz_stream_vtbl mz_stream_lzma_vtbl = {
@@ -123,9 +126,9 @@ int32_t mz_stream_lzma_open(void *stream, const char *path, int32_t mode) {
             lzma->header = 1;
             lzma->total_in += MZ_LZMA_MAGIC_SIZE;
 
-            lzma->error = lzma_alone_decoder(&lzma->lstream, UINT64_MAX);
+            lzma->error = lzma_alone_decoder(&lzma->lstream, MZ_LZMA_MEM_LIMIT);
         } else if (lzma->method == MZ_COMPRESS_METHOD_XZ)
-            lzma->error = lzma_stream_decoder(&lzma->lstream, UINT64_MAX, 0);
+            lzma->error = lzma_stream_decoder(&lzma->lstream, MZ_LZMA_MEM_LIMIT, 0);
 #endif
     }
 
