@@ -21,7 +21,7 @@
 #define MZ_LZMA_ALONE_HEADER_SIZE (MZ_LZMA_ZIP_HEADER_SIZE + 8)
 
 /* Allow 7-Zip's 256 MiB Ultra dictionary plus decoder overhead. */
-#define MZ_LZMA_MEM_LIMIT (300 * 1024 * 1024)
+#define MZ_LZMA_MEM_LIMIT (257 * 1024 * 1024)
 
 /***************************************************************************/
 
