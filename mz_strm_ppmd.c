@@ -373,7 +373,8 @@ int32_t mz_stream_ppmd_write(void *stream, const void *buf, int32_t size) {
 
     mz_setup_buffered_writer(ppmd);
     for (bytes_written = 0; bytes_written < size; bytes_written++) {
-        if (ppmd->out.pos == ppmd->out.size) {
+        /* One symbol can write several bytes */
+        if (ppmd->out.pos > ppmd->out.size / 2) {
             if (mz_stream_ppmd_flush(ppmd) != MZ_OK)
                 return MZ_WRITE_ERROR;
         }

@@ -32,6 +32,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #ifndef MZ_ZIP_NO_COMPRESSION
 
 #ifndef MZ_ZIP_NO_DECOMPRESSION
@@ -151,6 +153,51 @@ TEST(stream, lzma) {
 TEST(stream, ppmd) {
     return test_compress("ppmd", mz_stream_ppmd_create);
 }
+
+#ifndef MZ_ZIP_NO_DECOMPRESSION
+TEST(stream, ppmd_large_write) {
+    std::vector<uint8_t> org_buf(64 * 1024);
+    std::vector<uint8_t> uncompress_buf(org_buf.size());
+    void *compress_stream = NULL;
+    void *ppmd_stream = NULL;
+    int32_t size = (int32_t)org_buf.size();
+    uint32_t value = 1013904226;
+
+    /* Incompressible data fills the output buffer partway through a symbol */
+    for (size_t i = 0; i < org_buf.size(); i++) {
+        value ^= value << 13;
+        value ^= value >> 17;
+        value ^= value << 5;
+        org_buf[i] = (uint8_t)(value >> 11);
+    }
+
+    compress_stream = mz_stream_mem_create();
+    ASSERT_NE(compress_stream, nullptr);
+    ASSERT_EQ(mz_stream_mem_open(compress_stream, NULL, MZ_OPEN_MODE_CREATE), MZ_OK);
+
+    ppmd_stream = mz_stream_ppmd_create();
+    ASSERT_NE(ppmd_stream, nullptr);
+    mz_stream_set_base(ppmd_stream, compress_stream);
+    ASSERT_EQ(mz_stream_open(ppmd_stream, NULL, MZ_OPEN_MODE_WRITE), MZ_OK);
+    EXPECT_EQ(mz_stream_write(ppmd_stream, org_buf.data(), size), size);
+    EXPECT_EQ(mz_stream_close(ppmd_stream), MZ_OK);
+    mz_stream_delete(&ppmd_stream);
+
+    ASSERT_EQ(mz_stream_seek(compress_stream, 0, MZ_SEEK_SET), MZ_OK);
+
+    ppmd_stream = mz_stream_ppmd_create();
+    ASSERT_NE(ppmd_stream, nullptr);
+    mz_stream_set_base(ppmd_stream, compress_stream);
+    ASSERT_EQ(mz_stream_open(ppmd_stream, NULL, MZ_OPEN_MODE_READ), MZ_OK);
+    EXPECT_EQ(mz_stream_read(ppmd_stream, uncompress_buf.data(), size), size);
+    EXPECT_TRUE(org_buf == uncompress_buf);
+    mz_stream_close(ppmd_stream);
+    mz_stream_delete(&ppmd_stream);
+
+    mz_stream_mem_close(compress_stream);
+    mz_stream_mem_delete(&compress_stream);
+}
+#endif
 #endif
 #ifdef HAVE_ZLIB
 TEST(stream, zlib) {
